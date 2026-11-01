@@ -35,6 +35,7 @@ def _initial_state(bill_id: str, tenant_id: str, bill: dict) -> dict:
         "graph_anomalies": [],
         "findings": [],
         "ambiguity_note": None,
+        "contract_ambiguous": False,
         "confidence": 0.0,
         "decision": None,
         "explanation": None,

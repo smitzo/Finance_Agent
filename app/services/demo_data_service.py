@@ -72,7 +72,7 @@ DEMO_SCENARIO_EXPECTATIONS = {
     "no_matching_contract": "Surface the absence of a carrier-and-lane contract.",
     "uom_mismatch": "Pause for review when a per-kg bill is evaluated against an FTL-only contract.",
     "base_charge_mismatch": "Surface a base charge that does not equal the contracted calculation.",
-    "rate_warning": "Accept a small rate variance as a warning rather than a hard rate error.",
+    "rate_warning": "Hold a 3.5% rate overcharge for review instead of letting a tolerance absorb it.",
     "underbilled_weight": "Warn when billed weight is below BOL evidence rather than treating it as overbilling.",
     "unknown_carrier": "Dispute an explicit carrier identifier that is not present in reference data.",
     "revised_fuel_surcharge": "Apply the revised surcharge percentage effective on the bill date.",

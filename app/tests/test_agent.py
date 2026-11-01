@@ -119,11 +119,20 @@ def test_rate_exact_match():
     assert f.severity == "ok"
 
 
-def test_rate_within_tolerance():
-    bill = {"rate_per_kg": 15.10}
+def test_rate_within_rounding_tolerance():
+    # 0.2% over: within the 0.25% rounding allowance
+    bill = {"rate_per_kg": 15.03}
     rate_row = {"rate_per_kg": 15.00}
     f = check_rate(bill, rate_row, "2025-02-15")
     assert f.severity == "ok"
+
+
+def test_small_rate_overcharge_is_an_error():
+    # 0.67% over used to pass the old 2% tolerance; overcharges are now held
+    bill = {"rate_per_kg": 15.10}
+    rate_row = {"rate_per_kg": 15.00}
+    f = check_rate(bill, rate_row, "2025-02-15")
+    assert (f.code, f.severity) == ("RATE_MISMATCH", "error")
 
 
 def test_rate_mismatch_error():
@@ -183,15 +192,27 @@ def test_fuel_surcharge_revised():
     assert f.severity == "ok"
 
 
-def test_fuel_surcharge_wrong_rate_used():
-    bill = {"base_charge": 21250.00, "fuel_surcharge": 2550.00}  # 12% instead of 18%
+def test_fuel_surcharge_stale_rate_is_an_undercharge_warning():
+    # 12% charged after the revision to 18%: no leakage, but the rate is wrong
+    bill = {"base_charge": 21250.00, "fuel_surcharge": 2550.00}
     rate_row = {
         "fuel_surcharge_percent": 12,
         "revised_on": "2024-10-01",
         "revised_fuel_surcharge_percent": 18,
     }
     f = check_fuel_surcharge(bill, rate_row, "2024-11-20")
-    assert f.severity == "error"
+    assert (f.code, f.severity) == ("FSC_MISMATCH", "warn")
+
+
+def test_fuel_surcharge_revision_applied_early_is_an_error():
+    bill = {"base_charge": 21250.00, "fuel_surcharge": 3825.00}  # 18% before the revision date
+    rate_row = {
+        "fuel_surcharge_percent": 12,
+        "revised_on": "2024-10-01",
+        "revised_fuel_surcharge_percent": 18,
+    }
+    f = check_fuel_surcharge(bill, rate_row, "2024-09-20")
+    assert (f.code, f.severity) == ("FSC_MISMATCH", "error")
 
 
 # check_weight_vs_bol 

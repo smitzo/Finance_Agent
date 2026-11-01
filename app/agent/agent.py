@@ -46,7 +46,7 @@ from app.agent import llm_service
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-HARD_STOP_CODES_FOR_LLM = {"DUPLICATE_BILL", "UNKNOWN_CARRIER", "WEIGHT_MISMATCH", "TOTAL_INCONSISTENT"}
+HARD_STOP_CODES_FOR_LLM = {"DUPLICATE_BILL", "UNKNOWN_CARRIER", "WEIGHT_MISMATCH", "TOTAL_INCONSISTENT", "INVALID_BILL_DATE"}
 
 
 class AgentState(TypedDict):
@@ -69,6 +69,7 @@ class AgentState(TypedDict):
     # validation
     findings: Annotated[list[dict], operator.add]   # accumulate across nodes
     ambiguity_note: str | None
+    contract_ambiguous: bool            # more than one eligible contract and none named by the shipment
 
     # decision
     confidence: float
@@ -204,6 +205,7 @@ async def load_context(state: AgentState) -> dict:
         "graph_anomalies": graph_anomalies,
         "findings": [],
         "ambiguity_note": None,
+        "contract_ambiguous": False,
         "audit": audit,
     }
 
@@ -236,8 +238,12 @@ async def validate(state: AgentState) -> dict:
         rules.check_carrier_known(resolved_carrier.get("id"), bill.get("carrier_name", ""))
     ))
 
-    # 3. Internal total consistency (base + fsc + gst = total)
+    # 3. Internal total consistency (base + fsc + gst = total) and a valid date
     findings.append(_finding_to_dict(rules.check_total_amount(bill)))
+    findings.append(_finding_to_dict(rules.check_bill_date(bill.get("bill_date"))))
+
+    # GST against valid slabs; re-checked against the contract rate once chosen
+    findings.append(_finding_to_dict(rules.check_gst(bill, None)))
 
     # 5. Graph-native anomaly findings from traversal/Cypher layer
     findings.extend(state.get("graph_anomalies", []))
@@ -297,19 +303,31 @@ async def resolve_ambiguity(state: AgentState) -> dict:
 
     chosen: dict | None = None
     ambiguity_note: str | None = None
+    contract_ambiguous = False
+    shipment = state.get("shipment") or {}
+    shipment_contract = next((c for c in candidates if c["id"] == shipment.get("contract_id")), None)
 
-    if len(candidates) == 1:
+    if shipment_contract is not None:
+        # The shipment names its contract: that is the governing agreement.
+        chosen = shipment_contract
+        if len(candidates) > 1:
+            ambiguity_note = f"Shipment {shipment.get('id')} names contract {chosen['id']}"
+            audit.append({
+                "event": "contract_selected_from_shipment",
+                "candidates": [c["id"] for c in candidates],
+                "chosen": chosen["id"],
+                "ts": _now(),
+            })
+    elif len(candidates) == 1:
         chosen = candidates[0]
-        ambiguity_note = None
     else:
-        # Filter to contracts that are active and eligible on the bill date before LLM resolution.
+        # Contracts active on the bill date and meeting minimum weight.
         active_candidates = [
             c for c in candidates
             if _contract_is_active_for_bill(c, bill.get("bill_date", ""))
         ]
-
         if not active_candidates:
-            active_candidates = candidates  # fall back to all if none are active
+            active_candidates = candidates  # contract checks will report the lapse
 
         eligible_candidates = [
             c for c in active_candidates
@@ -317,30 +335,38 @@ async def resolve_ambiguity(state: AgentState) -> dict:
         ]
         candidates_for_resolution = eligible_candidates or active_candidates
 
-        if len(candidates_for_resolution) != len(active_candidates):
+        if len(candidates_for_resolution) != len(candidates):
             audit.append({
-                "event": "contracts_filtered_by_min_weight",
-                "before": [c["id"] for c in active_candidates],
+                "event": "contracts_filtered",
+                "before": [c["id"] for c in candidates],
                 "after": [c["id"] for c in candidates_for_resolution],
                 "ts": _now(),
             })
 
-        chosen, reasoning = await llm_service.resolve_ambiguous_contract(bill, candidates_for_resolution)
-        ambiguity_note = reasoning
-        audit.append({
-            "event": "contract_ambiguity_resolved",
-            "candidates": [c["id"] for c in candidates_for_resolution],
-            "chosen": chosen["id"] if chosen else None,
-            "reasoning": reasoning,
-            "ts": _now(),
-        })
-        logger.info("[%s] Stage=resolve_ambiguity llm_selected=%s from=%d", bill_id, chosen["id"] if chosen else None, len(candidates_for_resolution))
+        if len(candidates_for_resolution) == 1:
+            chosen = candidates_for_resolution[0]
+            ambiguity_note = f"Only {chosen['id']} is eligible on the bill date"
+        else:
+            contract_ambiguous = True
+            chosen, reasoning = await llm_service.resolve_ambiguous_contract(
+                bill, candidates_for_resolution, shipment or None
+            )
+            ambiguity_note = reasoning
+            audit.append({
+                "event": "contract_ambiguity_resolved",
+                "candidates": [c["id"] for c in candidates_for_resolution],
+                "chosen": chosen["id"] if chosen else None,
+                "reasoning": reasoning,
+                "ts": _now(),
+            })
+            logger.info("[%s] Stage=resolve_ambiguity selected=%s from=%d", bill_id, chosen["id"] if chosen else None, len(candidates_for_resolution))
 
     if not chosen:
         logger.info("[%s] Stage=resolve_ambiguity done no chosen contract", bill_id)
         return {
             "chosen_contract": None,
             "ambiguity_note": ambiguity_note,
+            "contract_ambiguous": contract_ambiguous,
             "findings": [_finding_to_dict(rules.check_contract_active(None, bill.get("bill_date", "")))],
             "audit": audit,
         }
@@ -355,11 +381,13 @@ async def resolve_ambiguity(state: AgentState) -> dict:
     recheck_findings.append(_finding_to_dict(rules.check_fuel_surcharge(bill, rate_row, bill.get("bill_date", ""))))
     recheck_findings.append(_finding_to_dict(rules.check_base_charge(bill, rate_row)))
     recheck_findings.append(_finding_to_dict(rules.check_uom_mismatch(bill, rate_row)))
+    recheck_findings.append(_finding_to_dict(rules.check_gst(bill, rate_row)))
 
     logger.info("[%s] Stage=resolve_ambiguity done chosen_contract=%s", bill_id, chosen.get("id"))
     return {
         "chosen_contract": chosen,
         "ambiguity_note": ambiguity_note,
+        "contract_ambiguous": contract_ambiguous,
         "findings": recheck_findings,
         "audit": audit,
     }
@@ -398,8 +426,9 @@ async def decide(state: AgentState) -> dict:
 
     confidence = compute_confidence(vr)
 
-    # Ambiguity penalty — only when there were genuine multiple candidates
-    if state.get("ambiguity_note") and len(state.get("all_candidate_contracts", [])) > 1:
+    # Ambiguity penalty: only when more than one contract stayed eligible and
+    # the shipment did not name one.
+    if state.get("contract_ambiguous"):
         confidence = round(max(0.0, confidence - 0.15), 3)
 
     # Hard error codes that force a dispute regardless of confidence
@@ -489,12 +518,7 @@ async def finalize(state: AgentState) -> dict:
         for f in state.get("findings", [])
     ]
 
-    deterministic_error_codes = {
-        "DUPLICATE_BILL",
-        "UNKNOWN_CARRIER",
-        "WEIGHT_MISMATCH",
-        "TOTAL_INCONSISTENT",
-    }
+    deterministic_error_codes = HARD_STOP_CODES_FOR_LLM
     hard_errors = [
         f for f in state.get("findings", [])
         if f.get("severity") == "error" and f.get("code") in deterministic_error_codes

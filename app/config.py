@@ -44,12 +44,14 @@ class Settings(BaseSettings):
     demo_username: str = "demo"
     demo_password: str = "demo"
 
-    # LLM — at least one key required for LLM features
-    llm_provider: str = "anthropic"          # "openai" | "anthropic"
-    llm_openai_model: str = "gpt-4o-mini"
-    llm_anthropic_model: str = "claude-3-5-haiku-latest"
+    # OpenAI model path (optional). Without a key, deterministic fallbacks run.
     openai_api_key: str = ""
-    anthropic_api_key: str = ""
+    llm_openai_model: str = "gpt-5.4-mini"
+    llm_timeout_seconds: float = 20.0
+    llm_max_retries: int = 2
+    llm_reasoning_effort: str = ""           # sent only when set, e.g. "low"
+    llm_max_completion_tokens: int = 1024
+    llm_explain_auto_decisions: bool = False # model explanations only for human-facing outcomes
     llm_debug_payloads: bool = False
     llm_circuit_breaker_cooldown_seconds: int = 60
 
@@ -64,6 +66,14 @@ class Settings(BaseSettings):
     # Agent thresholds
     auto_approve_threshold: float = 0.85     # confidence >= this → auto_approve
     dispute_threshold: float = 0.40          # confidence <= this → dispute (not just flag)
+
+    # Audit tolerances (rupees / kg / percent)
+    total_abs_tolerance: float = 1.0         # total must equal base + fsc + gst within this
+    charge_abs_tolerance: float = 1.0        # rounding allowance on base, FSC and GST
+    charge_pct_tolerance: float = 0.1        # percent allowance on base charge
+    rate_overcharge_tolerance_pct: float = 0.25
+    weight_abs_tolerance_kg: float = 10.0
+    weight_pct_tolerance: float = 0.5
 
     @field_validator("database_url", mode="before")
     @classmethod

@@ -10,10 +10,11 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.rules import parse_bill_date
 from app.auth import AuthenticatedUser, require_admin, require_current_user
 from app.db.session import get_db
 from app.models.db_models import AuditLog, Company, PartnerFirm, FreightBillStatus
@@ -59,6 +60,14 @@ class FreightBillIn(BaseModel):
     fuel_surcharge: float = Field(ge=0)
     gst_amount: float = Field(ge=0)
     total_amount: float = Field(gt=0)
+
+    @field_validator("bill_date", mode="before")
+    @classmethod
+    def normalize_bill_date(cls, value: object) -> str:
+        parsed = parse_bill_date(value)
+        if parsed is None:
+            raise ValueError("bill_date must be YYYY-MM-DD, DD/MM/YYYY or DD-MM-YYYY")
+        return parsed.isoformat()
 
 
 class ReviewDecisionIn(BaseModel):
