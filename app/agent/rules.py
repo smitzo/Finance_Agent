@@ -1,16 +1,35 @@
 """
 Deterministic Validation Rules
 ================================
-All charge, weight, date, and rate validations are done here — no LLM.
-Returns structured findings that feed into the confidence score.
+All charge, weight, date, rate and tax validations are done here; no model is
+involved. Each check returns a structured finding that feeds the confidence
+score and the reviewer's evidence.
+
+Policy (see docs/architecture-decisions.md):
+
+* Overcharges beyond a small rounding tolerance are errors; undercharges are
+  warnings because they do not leak money but usually signal a wrong rate.
+* Totals must add up to the rupee.
+* GST follows the contract's ``gst_percent`` when present, otherwise one of the
+  valid GTA/courier slabs.
+* Weight is compared with the BOL weight not yet claimed by earlier bills.
 """
 
 from __future__ import annotations
+
+import math
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 
+from app.config import get_settings
 
-TOLERANCE = 0.02  # 2% tolerance on monetary amounts
+settings = get_settings()
+
+# Kept for backward compatibility with callers that imported the constant.
+TOLERANCE = 0.02
+
+VALID_GST_SLABS_PERCENT = (0.0, 5.0, 12.0, 18.0)
+ACCEPTED_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y")
 
 
 @dataclass
@@ -41,22 +60,85 @@ class ValidationResult:
         self.findings.append(finding)
 
 
-# Helpers 
+# Helpers
 
-def _parse_date(s: str) -> date | None:
+def parse_bill_date(value: object) -> date | None:
+    """Parse ISO, DD/MM/YYYY or DD-MM-YYYY dates; return None for anything else."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    for fmt in ACCEPTED_DATE_FORMATS:
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def normalize_bill_number(value: str | None) -> str:
+    """Compare invoice numbers without case, spaces or punctuation."""
+    return "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+
+
+def _num(value: object) -> float | None:
+    if value is None or value == "":
+        return None
     try:
-        return date.fromisoformat(s)
-    except Exception:
+        return float(value)
+    except (TypeError, ValueError):
         return None
 
 
-def _within_tolerance(actual: float, expected: float) -> bool:
+def _money(value: float) -> float:
+    return round(value + 0.0, 2)
+
+
+def _round_rupee(value: float) -> float:
+    return float(math.floor(value + 0.5))
+
+
+def _rupee_diff(billed: float, expected: float) -> float:
+    """Difference to the expected amount, allowing invoices that round to whole rupees."""
+    exact = billed - expected
+    rounded = billed - _round_rupee(expected)
+    return rounded if abs(rounded) < abs(exact) else exact
+
+
+def _within_tolerance(actual: float, expected: float, tolerance: float = TOLERANCE) -> bool:
     if expected == 0:
         return actual == 0
-    return abs(actual - expected) / expected <= TOLERANCE
+    return abs(actual - expected) / expected <= tolerance
 
 
-# Individual checks 
+def _charge_tolerance(expected: float) -> float:
+    return max(settings.charge_abs_tolerance, expected * settings.charge_pct_tolerance / 100)
+
+
+def _is_ftl(rate_row: dict) -> bool:
+    return str(rate_row.get("unit") or "").upper() == "FTL" or (
+        rate_row.get("rate_per_kg") is None and rate_row.get("rate_per_unit") is not None
+    )
+
+
+def _contract_rate_per_kg(rate_row: dict) -> float | None:
+    return _num(rate_row.get("rate_per_kg")) or _num(rate_row.get("alternate_rate_per_kg"))
+
+
+def check_bill_date(bill_date: object) -> Finding:
+    parsed = parse_bill_date(bill_date)
+    if parsed is None:
+        return Finding(
+            code="INVALID_BILL_DATE",
+            severity="error",
+            message=f"Bill date '{bill_date}' is not a valid date; contract validity cannot be verified",
+            detail={"bill_date": bill_date},
+        )
+    return Finding(code="BILL_DATE_VALID", severity="ok", message=f"Bill date {parsed.isoformat()} is valid")
+
+
+# Individual checks
 
 def check_duplicate(bill_number: str, carrier_id: str, existing_bill_ids: list[str]) -> Finding:
     if existing_bill_ids:
@@ -86,9 +168,16 @@ def check_contract_active(contract: dict | None, bill_date: str) -> Finding:
             severity="error",
             message="No matching contract found for carrier + lane",
         )
-    bd = _parse_date(bill_date)
-    eff = _parse_date(contract.get("effective_date", ""))
-    exp = _parse_date(contract.get("expiry_date", ""))
+    bd = parse_bill_date(bill_date)
+    if bd is None:
+        return Finding(
+            code="INVALID_BILL_DATE",
+            severity="error",
+            message=f"Bill date '{bill_date}' cannot be checked against contract {contract.get('id')}",
+            detail={"contract_id": contract.get("id"), "bill_date": bill_date},
+        )
+    eff = parse_bill_date(contract.get("effective_date", ""))
+    exp = parse_bill_date(contract.get("expiry_date", ""))
 
     if contract.get("status") == "expired":
         return Finding(
@@ -97,18 +186,18 @@ def check_contract_active(contract: dict | None, bill_date: str) -> Finding:
             message=f"Contract {contract['id']} is marked expired",
             detail={"contract_id": contract["id"]},
         )
-    if bd and exp and bd > exp:
+    if exp and bd > exp:
         return Finding(
             code="CONTRACT_DATE_LAPSED",
             severity="error",
-            message=f"Bill date {bill_date} is after contract expiry {contract['expiry_date']}",
+            message=f"Bill date {bd.isoformat()} is after contract expiry {contract['expiry_date']}",
             detail={"contract_id": contract["id"], "expiry": contract["expiry_date"]},
         )
-    if bd and eff and bd < eff:
+    if eff and bd < eff:
         return Finding(
             code="CONTRACT_NOT_YET_ACTIVE",
             severity="error",
-            message=f"Bill date {bill_date} is before contract effective date {contract['effective_date']}",
+            message=f"Bill date {bd.isoformat()} is before contract effective date {contract['effective_date']}",
             detail={"contract_id": contract["id"]},
         )
     return Finding(
@@ -119,35 +208,51 @@ def check_contract_active(contract: dict | None, bill_date: str) -> Finding:
 
 
 def check_rate(bill: dict, rate_row: dict, bill_date: str) -> Finding:
-    """Compare billed rate_per_kg against the contracted rate."""
-    contracted_rate = rate_row.get("rate_per_kg") or rate_row.get("alternate_rate_per_kg")
+    """Compare the billed per-kg rate with the contracted rate."""
+    contracted_rate = _contract_rate_per_kg(rate_row)
+    billed_rate = _num(bill.get("rate_per_kg"))
+
+    if billed_rate is None:
+        if _is_ftl(rate_row):
+            return Finding(
+                code="RATE_NOT_APPLICABLE",
+                severity="ok",
+                message="Flat truckload billing; the truck price is verified by the base-charge check",
+            )
+        return Finding(
+            code="RATE_NOT_STATED",
+            severity="warn",
+            message="Bill does not state a per-kg rate; only the base charge can be verified",
+        )
     if contracted_rate is None:
         return Finding(
             code="RATE_UNKNOWN",
             severity="warn",
-            message="Cannot determine per-kg rate from contract (FTL contract, see UOM check)",
+            message="Contract has no per-kg rate for this lane (FTL contract without alternate rate)",
         )
 
-    billed_rate = bill.get("rate_per_kg", 0)
-    if _within_tolerance(billed_rate, contracted_rate):
+    pct = ((billed_rate - contracted_rate) / contracted_rate) * 100
+    if abs(pct) <= settings.rate_overcharge_tolerance_pct or (pct < 0 and abs(pct) <= 2):
         return Finding(
             code="RATE_MATCH",
             severity="ok",
             message=f"Rate ₹{billed_rate}/kg matches contracted ₹{contracted_rate}/kg",
         )
-    pct = ((billed_rate - contracted_rate) / contracted_rate) * 100
-    severity = "error" if abs(pct) > 5 else "warn"
+    over = pct > 0
     return Finding(
         code="RATE_MISMATCH",
-        severity=severity,
-        message=f"Billed ₹{billed_rate}/kg vs contracted ₹{contracted_rate}/kg ({pct:+.1f}%)",
+        severity="error" if over else "warn",
+        message=(
+            f"Billed ₹{billed_rate}/kg vs contracted ₹{contracted_rate}/kg ({pct:+.2f}%)"
+            + ("" if over else " — carrier under-billed")
+        ),
         detail={"billed": billed_rate, "contracted": contracted_rate, "pct_diff": round(pct, 2)},
     )
 
 
 def check_min_weight(bill: dict, rate_row: dict) -> Finding:
     """Validate rate-card minimum weight eligibility when provided."""
-    min_weight = rate_row.get("min_weight_kg")
+    min_weight = _num(rate_row.get("min_weight_kg"))
     if min_weight is None:
         return Finding(
             code="MIN_WEIGHT_NOT_APPLICABLE",
@@ -155,7 +260,7 @@ def check_min_weight(bill: dict, rate_row: dict) -> Finding:
             message="No minimum weight constraint on selected rate row",
         )
 
-    billed_weight = bill.get("billed_weight_kg", 0)
+    billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
     if billed_weight >= min_weight:
         return Finding(
             code="MIN_WEIGHT_MET",
@@ -172,81 +277,132 @@ def check_min_weight(bill: dict, rate_row: dict) -> Finding:
     )
 
 
+def _fsc_percent(rate_row: dict, bill_date: str) -> tuple[float, str]:
+    revised_on = parse_bill_date(rate_row.get("revised_on")) if rate_row.get("revised_on") else None
+    bd = parse_bill_date(bill_date)
+    if revised_on and bd and bd >= revised_on:
+        pct = rate_row.get("revised_fuel_surcharge_percent", rate_row.get("fuel_surcharge_percent", 0))
+        return float(pct or 0), "revised"
+    return float(rate_row.get("fuel_surcharge_percent", 0) or 0), "original"
+
+
 def check_fuel_surcharge(bill: dict, rate_row: dict, bill_date: str) -> Finding:
-    """Check fuel surcharge — handles mid-term revisions."""
-    base = bill.get("base_charge", 0)
-    billed_fsc = bill.get("fuel_surcharge", 0)
+    """Check fuel surcharge against the revision-aware contracted percentage."""
+    base = _num(bill.get("base_charge")) or 0.0
+    billed_fsc = _num(bill.get("fuel_surcharge")) or 0.0
+    fsc_pct, source = _fsc_percent(rate_row, bill_date)
 
-    revised_on = rate_row.get("revised_on")
-    bd = _parse_date(bill_date)
-    rev_date = _parse_date(revised_on) if revised_on else None
-
-    if rev_date and bd and bd >= rev_date:
-        fsc_pct = rate_row.get("revised_fuel_surcharge_percent", rate_row.get("fuel_surcharge_percent", 0))
-        source = "revised"
-    else:
-        fsc_pct = rate_row.get("fuel_surcharge_percent", 0)
-        source = "original"
-
-    expected_fsc = round(base * fsc_pct / 100, 2)
-    if _within_tolerance(billed_fsc, expected_fsc):
+    expected_fsc = _money(base * fsc_pct / 100)
+    diff = _rupee_diff(billed_fsc, expected_fsc)
+    detail = {"billed_fsc": billed_fsc, "expected_fsc": expected_fsc, "pct": fsc_pct, "source": source}
+    if abs(diff) <= settings.charge_abs_tolerance:
         return Finding(
             code="FSC_MATCH",
             severity="ok",
             message=f"Fuel surcharge ₹{billed_fsc} matches {fsc_pct}% ({source})",
         )
+    if diff > 0:
+        return Finding(
+            code="FSC_MISMATCH",
+            severity="error",
+            message=f"Fuel surcharge ₹{billed_fsc} exceeds expected ₹{expected_fsc} ({fsc_pct}% {source})",
+            detail={**detail, "overcharge": _money(diff)},
+        )
     return Finding(
         code="FSC_MISMATCH",
-        severity="error",
-        message=f"Fuel surcharge ₹{billed_fsc} ≠ expected ₹{expected_fsc} ({fsc_pct}% {source})",
-        detail={"billed_fsc": billed_fsc, "expected_fsc": expected_fsc, "pct": fsc_pct, "source": source},
+        severity="warn",
+        message=f"Fuel surcharge ₹{billed_fsc} is below expected ₹{expected_fsc} ({fsc_pct}% {source}); a supplementary bill may follow",
+        detail=detail,
     )
 
 
+def expected_base_charge(bill: dict, rate_row: dict) -> tuple[float | None, dict]:
+    """Return the contracted base charge for the billed weight, or None when unknown."""
+    weight = _num(bill.get("billed_weight_kg")) or 0.0
+    min_charge = _num(rate_row.get("min_charge")) or 0.0
+    billing_unit = str(bill.get("billing_unit") or "kg").upper()
+    per_kg = _contract_rate_per_kg(rate_row)
+    truck_price = _num(rate_row.get("rate_per_unit"))
+
+    if truck_price and (billing_unit == "FTL" or per_kg is None):
+        capacity = _num(rate_row.get("unit_capacity_kg"))
+        trucks = max(1, math.ceil(weight / capacity)) if capacity and weight else 1
+        return max(truck_price * trucks, min_charge), {"basis": "FTL", "trucks": trucks, "truck_price": truck_price}
+    if per_kg is None:
+        return None, {}
+    return max(weight * per_kg, min_charge), {"basis": "per_kg", "weight": weight, "rate": per_kg, "min_charge": min_charge}
+
+
 def check_base_charge(bill: dict, rate_row: dict) -> Finding:
-    """Check base_charge = weight × rate, respecting min_charge."""
-    weight = bill.get("billed_weight_kg", 0)
-    rate = rate_row.get("rate_per_kg") or rate_row.get("alternate_rate_per_kg")
-    if rate is None:
-        ftl_rate = rate_row.get("rate_per_unit")
-        if ftl_rate:
-            min_charge = rate_row.get("min_charge", 0)
-            expected = max(ftl_rate, min_charge)
-            billed = bill.get("base_charge", 0)
-            if _within_tolerance(billed, expected):
-                return Finding(
-                    code="BASE_CHARGE_MATCH",
-                    severity="ok",
-                    message=f"FTL base charge ₹{billed} matches ₹{expected}",
-                )
-            return Finding(
-                code="BASE_CHARGE_MISMATCH",
-                severity="error",
-                message=f"FTL base charge ₹{billed} ≠ expected ₹{expected}",
-                detail={"billed": billed, "expected": expected},
-            )
+    """Check base charge = contracted price for the billed weight (respecting minimum charge)."""
+    expected, basis = expected_base_charge(bill, rate_row)
+    billed = _num(bill.get("base_charge")) or 0.0
+    if expected is None:
         return Finding(
             code="BASE_CHARGE_UNKNOWN",
             severity="warn",
-            message="Cannot validate base charge — no rate available",
+            message="Cannot validate base charge — no contracted rate available",
         )
-
-    expected_raw = weight * rate
-    min_charge = rate_row.get("min_charge", 0)
-    expected = max(expected_raw, min_charge)
-    billed = bill.get("base_charge", 0)
-
-    if _within_tolerance(billed, expected):
+    expected = _money(expected)
+    diff = billed - expected
+    detail = {"billed": billed, "expected": expected, **basis}
+    if abs(diff) <= _charge_tolerance(expected):
         return Finding(
             code="BASE_CHARGE_MATCH",
             severity="ok",
-            message=f"Base charge ₹{billed} correct (weight={weight}kg × ₹{rate})",
+            message=f"Base charge ₹{billed} matches contracted ₹{expected} ({basis.get('basis')})",
+        )
+    if diff > 0:
+        return Finding(
+            code="BASE_CHARGE_MISMATCH",
+            severity="error",
+            message=f"Base charge ₹{billed} exceeds contracted ₹{expected} by ₹{_money(diff)}",
+            detail={**detail, "overcharge": _money(diff)},
         )
     return Finding(
         code="BASE_CHARGE_MISMATCH",
+        severity="warn",
+        message=f"Base charge ₹{billed} is below contracted ₹{expected}",
+        detail=detail,
+    )
+
+
+def check_gst(bill: dict, rate_row: dict | None) -> Finding:
+    """Validate GST against the contracted rate or the valid GTA/courier slabs."""
+    taxable = (_num(bill.get("base_charge")) or 0.0) + (_num(bill.get("fuel_surcharge")) or 0.0)
+    gst = _num(bill.get("gst_amount")) or 0.0
+    if gst == 0:
+        return Finding(
+            code="GST_REVERSE_CHARGE",
+            severity="ok",
+            message="No GST charged; treated as reverse charge payable by the recipient",
+        )
+    if taxable <= 0:
+        return Finding(code="GST_UNVERIFIABLE", severity="warn", message="GST charged on a zero taxable value")
+
+    contracted = _num((rate_row or {}).get("gst_percent"))
+    effective_pct = gst / taxable * 100
+    if contracted is not None:
+        expected = _money(taxable * contracted / 100)
+        diff = _rupee_diff(gst, expected)
+        if abs(diff) <= settings.charge_abs_tolerance:
+            return Finding(code="GST_MATCH", severity="ok", message=f"GST ₹{gst} matches contracted {contracted:g}%")
+        return Finding(
+            code="GST_MISMATCH",
+            severity="error" if diff > 0 else "warn",
+            message=f"GST ₹{gst} ({effective_pct:.2f}%) differs from contracted {contracted:g}% (₹{expected})",
+            detail={"billed_gst": gst, "expected_gst": expected, "contracted_pct": contracted,
+                    "effective_pct": round(effective_pct, 2), "overcharge": _money(max(diff, 0))},
+        )
+
+    for slab in VALID_GST_SLABS_PERCENT[1:]:
+        if abs(_rupee_diff(gst, taxable * slab / 100)) <= settings.charge_abs_tolerance:
+            return Finding(code="GST_MATCH", severity="ok", message=f"GST ₹{gst} matches the {slab:g}% slab")
+    return Finding(
+        code="GST_MISMATCH",
         severity="error",
-        message=f"Base charge ₹{billed} ≠ expected ₹{expected} (weight={weight}kg × ₹{rate}, min=₹{min_charge})",
-        detail={"billed": billed, "expected": round(expected, 2), "weight": weight, "rate": rate},
+        message=f"GST ₹{gst} is {effective_pct:.2f}% of taxable value; not a valid GST slab",
+        detail={"billed_gst": gst, "taxable_value": _money(taxable), "effective_pct": round(effective_pct, 2)},
     )
 
 
@@ -257,52 +413,70 @@ def check_weight_vs_bol(
     **kwargs,
 ) -> Finding:
     """
-    Check billed weight against BOL actual weight.
-    For partial deliveries, accounts for weight already covered by prior bills.
+    Check billed weight against BOL weight not yet claimed by earlier bills.
+
+    A bill may claim the remaining delivered weight or exactly one BOL (per-drop
+    billing). Billing more than the unclaimed weight is over-billing.
     """
     if "previously_billed_weight" in kwargs and not prior_billed_weight:
         prior_billed_weight = kwargs["previously_billed_weight"]
 
-    billed_weight = bill.get("billed_weight_kg", 0)
-    bol_total = sum(b.get("actual_weight_kg", 0) for b in bols)
+    billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
+    bol_weights = [_num(b.get("actual_weight_kg")) or 0.0 for b in bols]
+    bol_total = sum(bol_weights)
 
     if not bols:
         return Finding(code="NO_BOL", severity="warn", message="No BOL found to validate weight")
 
-    remaining = bol_total - prior_billed_weight
-    if remaining < 0:
-        remaining = 0
+    remaining = max(0.0, bol_total - (prior_billed_weight or 0.0))
+    tolerance = max(settings.weight_abs_tolerance_kg, remaining * settings.weight_pct_tolerance / 100)
+    detail = {
+        "billed_weight": billed_weight,
+        "bol_total": bol_total,
+        "prior_billed": prior_billed_weight,
+        "remaining": remaining,
+    }
 
-    if _within_tolerance(billed_weight, remaining) or _within_tolerance(billed_weight, bol_total):
+    if abs(billed_weight - remaining) <= tolerance:
         return Finding(
             code="WEIGHT_MATCH",
             severity="ok",
-            message=f"Billed {billed_weight}kg consistent with BOL {bol_total}kg (prior billed: {prior_billed_weight}kg)",
+            message=f"Billed {billed_weight}kg matches unbilled BOL weight {remaining}kg (BOL total {bol_total}kg, prior billed {prior_billed_weight}kg)",
+            detail=detail,
         )
 
     over = billed_weight - remaining
-    severity = "error" if over > 0 else "warn"
+    if over > tolerance:
+        return Finding(
+            code="WEIGHT_MISMATCH",
+            severity="error",
+            message=f"Billed {billed_weight}kg exceeds unbilled BOL weight {remaining}kg by {round(over, 2)}kg (BOL total {bol_total}kg, prior billed {prior_billed_weight}kg)",
+            detail={**detail, "over_by": round(over, 2)},
+        )
+
+    for weight in bol_weights:
+        if abs(billed_weight - weight) <= max(settings.weight_abs_tolerance_kg, weight * settings.weight_pct_tolerance / 100):
+            return Finding(
+                code="WEIGHT_MATCH",
+                severity="ok",
+                message=f"Billed {billed_weight}kg matches one delivery of {weight}kg (partial billing)",
+                detail=detail,
+            )
     return Finding(
         code="WEIGHT_MISMATCH",
-        severity=severity,
-        message=f"Billed {billed_weight}kg vs BOL remaining {remaining}kg (BOL total={bol_total}kg, prior billed={prior_billed_weight}kg)",
-        detail={
-            "billed_weight": billed_weight,
-            "bol_total": bol_total,
-            "prior_billed": prior_billed_weight,
-            "remaining": remaining,
-            "over_by": round(over, 2),
-        },
+        severity="warn",
+        message=f"Billed {billed_weight}kg is below unbilled BOL weight {remaining}kg and matches no single delivery",
+        detail={**detail, "over_by": round(over, 2)},
     )
 
 
 def check_uom_mismatch(bill: dict, rate_row: dict) -> Finding:
     """Detect unit-of-measure differences (per-kg bill vs FTL contract)."""
-    billing_unit = bill.get("billing_unit", "kg")
-    contract_unit = rate_row.get("unit", "kg")
+    billing_unit = str(bill.get("billing_unit") or "kg")
+    contract_unit = str(rate_row.get("unit") or "kg")
     alt_rate = rate_row.get("alternate_rate_per_kg")
 
-    if contract_unit == "FTL" and billing_unit == "kg":
+    if contract_unit.upper() == "FTL" and billing_unit.lower() == "kg":
         if alt_rate:
             return Finding(
                 code="UOM_ALT_BILLING",
@@ -316,17 +490,24 @@ def check_uom_mismatch(bill: dict, rate_row: dict) -> Finding:
             message="Contract unit is FTL but bill is per-kg with no alternate rate",
             detail={"contract_unit": contract_unit, "bill_unit": billing_unit},
         )
+    if contract_unit.lower() == "kg" and billing_unit.upper() == "FTL":
+        return Finding(
+            code="UOM_MISMATCH",
+            severity="warn",
+            message="Bill is per truckload but the contract lane is priced per kg",
+            detail={"contract_unit": contract_unit, "bill_unit": billing_unit},
+        )
     return Finding(code="UOM_MATCH", severity="ok", message=f"Billing unit consistent ({billing_unit})")
 
 
 def check_total_amount(bill: dict) -> Finding:
-    """Verify total = base + fsc + gst (internal consistency)."""
-    base = bill.get("base_charge", 0)
-    fsc = bill.get("fuel_surcharge", 0)
-    gst = bill.get("gst_amount", 0)
-    total = bill.get("total_amount", 0)
-    expected = round(base + fsc + gst, 2)
-    if _within_tolerance(total, expected):
+    """Verify total = base + fsc + gst to the rupee."""
+    base = _num(bill.get("base_charge")) or 0.0
+    fsc = _num(bill.get("fuel_surcharge")) or 0.0
+    gst = _num(bill.get("gst_amount")) or 0.0
+    total = _num(bill.get("total_amount")) or 0.0
+    expected = _money(base + fsc + gst)
+    if abs(total - expected) <= settings.total_abs_tolerance:
         return Finding(
             code="TOTAL_CONSISTENT",
             severity="ok",
@@ -335,12 +516,12 @@ def check_total_amount(bill: dict) -> Finding:
     return Finding(
         code="TOTAL_INCONSISTENT",
         severity="error",
-        message=f"Total ₹{total} ≠ base+fsc+gst = ₹{expected}",
-        detail={"total": total, "expected": expected},
+        message=f"Total ₹{total} ≠ base+fsc+gst = ₹{expected} (difference ₹{_money(total - expected)})",
+        detail={"total": total, "expected": expected, "difference": _money(total - expected)},
     )
 
 
-# ── Confidence score ──────────────────────────────────────────────────────────
+# Confidence score
 
 def compute_confidence(result: ValidationResult) -> float:
     """
@@ -348,7 +529,7 @@ def compute_confidence(result: ValidationResult) -> float:
     - Start at 1.0
     - Each error deducts 0.25 (floored at 0)
     - Each warning deducts 0.08
-    - Ambiguous contract (multiple candidates) deducts 0.15 separately (applied in decide node)
+    - Genuine contract ambiguity deducts 0.15 separately (applied in decide node)
     """
     score = 1.0
     for f in result.findings:

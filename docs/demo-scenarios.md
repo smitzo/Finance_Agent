@@ -29,7 +29,7 @@ Synthetic IDs use `DEMO-` and `CAR-DEMO` prefixes. Contact addresses use reserve
 | No matching contract | 1 | Carrier and lane have no contract | No-contract error |
 | UOM mismatch | 1 | Per-kg bill against FTL-only rate | Rate/UOM warnings; human review |
 | Base-charge mismatch | 1 | Base differs from contracted calculation | Base-charge error |
-| Rate warning | 1 | Rate differs by 3.5% | Warning rather than >5% hard error |
+| Rate warning | 1 | Rate is 3.5% above contract | Held for review; overcharges beyond 0.25% are errors |
 | Underbilled weight | 1 | Billed weight is below BOL total | Warning, not overbilling dispute |
 | Unknown carrier | 1 | Explicit carrier ID absent from master data | Hard carrier error; dispute |
 | Revised fuel surcharge | 1 | Revision is effective before bill date | Revised percentage accepted |

@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models.db_models import Carrier, CarrierContract, Shipment, BillOfLading, FreightBill
 from app.tenancy import normalize_tenant_id
+from app.agent.rules import normalize_bill_number
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -170,7 +171,12 @@ class MemoryGraphBackend:
     async def add_freight_bill(self, tenant_id: str, fb_id: str, fb_data: dict) -> None:
         tenant_id = normalize_tenant_id(tenant_id)
         node_id = f"fb:{fb_id}"
-        self._add_node(tenant_id, node_id, {"type": "freight_bill", "tenant_id": tenant_id, **fb_data})
+        self._add_node(tenant_id, node_id, {
+            "type": "freight_bill",
+            "tenant_id": tenant_id,
+            **fb_data,
+            "bill_number_normalized": normalize_bill_number(fb_data.get("bill_number")),
+        })
         if fb_data.get("shipment_reference"):
             shp_node = f"shipment:{fb_data['shipment_reference']}"
             if shp_node in self._nodes[tenant_id]:
@@ -237,7 +243,7 @@ class MemoryGraphBackend:
         for node_id, data in self._nodes[tenant_id].items():
             if data.get("type") != "freight_bill" or data.get("id") == exclude_bill_id:
                 continue
-            if data.get("bill_number") != bill_number:
+            if normalize_bill_number(data.get("bill_number")) != normalize_bill_number(bill_number):
                 continue
             node_carrier_id = data.get("carrier_id")
             node_carrier_name = (data.get("carrier_name") or "").strip().lower()
@@ -365,7 +371,7 @@ class Neo4jGraphBackend:
             "CREATE CONSTRAINT tenant_shipment_id IF NOT EXISTS FOR (n:Shipment) REQUIRE (n.tenant_id, n.id) IS UNIQUE",
             "CREATE CONSTRAINT tenant_bol_id IF NOT EXISTS FOR (n:BOL) REQUIRE (n.tenant_id, n.id) IS UNIQUE",
             "CREATE CONSTRAINT tenant_freight_bill_id IF NOT EXISTS FOR (n:FreightBill) REQUIRE (n.tenant_id, n.id) IS UNIQUE",
-            "CREATE INDEX freight_bill_duplicate_lookup IF NOT EXISTS FOR (n:FreightBill) ON (n.tenant_id, n.bill_number, n.carrier_id)",
+            "CREATE INDEX freight_bill_duplicate_lookup_v2 IF NOT EXISTS FOR (n:FreightBill) ON (n.tenant_id, n.bill_number_normalized, n.carrier_id)",
             "CREATE INDEX shipment_tenant_lookup IF NOT EXISTS FOR (n:Shipment) ON (n.tenant_id, n.id)",
             "CREATE INDEX lane_tenant_lookup IF NOT EXISTS FOR (n:Lane) ON (n.tenant_id, n.lane)",
         ]
@@ -547,7 +553,12 @@ class Neo4jGraphBackend:
             tenant_id=tenant_id,
             fb_id=fb_id,
             shipment_reference=fb_data.get("shipment_reference"),
-            props={**fb_data, "tenant_id": tenant_id, "id": fb_id},
+            props={
+                **fb_data,
+                "tenant_id": tenant_id,
+                "id": fb_id,
+                "bill_number_normalized": normalize_bill_number(fb_data.get("bill_number")),
+            },
         )
 
     async def list_carriers(self, tenant_id: str) -> list[dict]:
@@ -627,7 +638,7 @@ class Neo4jGraphBackend:
             """
             MATCH (fb:FreightBill {tenant_id: $tenant_id, id: $bill_id})
             CALL (fb) {
-              MATCH (other:FreightBill {tenant_id: fb.tenant_id, bill_number: fb.bill_number})
+              MATCH (other:FreightBill {tenant_id: fb.tenant_id, bill_number_normalized: fb.bill_number_normalized})
               WHERE other.id <> fb.id
                 AND (
                   (fb.carrier_id IS NOT NULL AND other.carrier_id = fb.carrier_id)
@@ -708,12 +719,12 @@ class Neo4jGraphBackend:
         if carrier_id:
             rows = await self._execute(
                 """
-                MATCH (fb:FreightBill {tenant_id: $tenant_id, bill_number: $bill_number, carrier_id: $carrier_id})
+                MATCH (fb:FreightBill {tenant_id: $tenant_id, bill_number_normalized: $bill_number_normalized, carrier_id: $carrier_id})
                 WHERE fb.id <> $exclude_bill_id
                 RETURN fb.id AS id
                 """,
                 tenant_id=tenant_id,
-                bill_number=bill_number,
+                bill_number_normalized=normalize_bill_number(bill_number),
                 carrier_id=carrier_id,
                 exclude_bill_id=exclude_bill_id,
             )
@@ -724,12 +735,12 @@ class Neo4jGraphBackend:
             return []
         rows = await self._execute(
             """
-            MATCH (fb:FreightBill {tenant_id: $tenant_id, bill_number: $bill_number})
+            MATCH (fb:FreightBill {tenant_id: $tenant_id, bill_number_normalized: $bill_number_normalized})
             WHERE fb.id <> $exclude_bill_id AND toLower(trim(fb.carrier_name)) = $carrier_name
             RETURN fb.id AS id
             """,
             tenant_id=tenant_id,
-            bill_number=bill_number,
+            bill_number_normalized=normalize_bill_number(bill_number),
             carrier_name=normalized_name,
             exclude_bill_id=exclude_bill_id,
         )

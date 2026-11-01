@@ -10,10 +10,11 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import FreightBill, FreightBillStatus, AuditLog
+from app.agent.rules import normalize_bill_number
 from app.tenancy import normalize_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -113,37 +114,32 @@ async def find_duplicate_bill(
     bill_number: str,
     carrier_id: str | None,
     carrier_name: str | None,
+    exclude_bill_id: str | None = None,
 ) -> FreightBill | None:
     """
-    Best-effort duplicate detection before invoking the agent:
-    1) Prefer exact carrier_id + bill_number match.
-    2) Fallback to case-insensitive carrier_name + bill_number when carrier_id is missing.
+    Duplicate detection on the normalized bill number (case and punctuation
+    ignored): same carrier ID when known, otherwise the same printed carrier name.
     """
     tenant_id = normalize_tenant_id(tenant_id)
-    if carrier_id:
-        result = await db.execute(
-            select(FreightBill).where(
-                FreightBill.tenant_id == tenant_id,
-                FreightBill.bill_number == bill_number,
-                FreightBill.carrier_id == carrier_id,
-            )
-        )
-        duplicate = result.scalars().first()
-        if duplicate:
-            return duplicate
+    normalized = normalize_bill_number(bill_number)
+    if not normalized:
+        return None
+    normalized_column = func.regexp_replace(func.upper(FreightBill.bill_number), "[^A-Z0-9]", "", "g")
+    query = select(FreightBill).where(
+        FreightBill.tenant_id == tenant_id,
+        normalized_column == normalized,
+    )
+    if exclude_bill_id:
+        query = query.where(FreightBill.id != exclude_bill_id)
+    candidates = (await db.execute(query.order_by(FreightBill.created_at.asc()))).scalars().all()
 
     normalized_name = (carrier_name or "").strip().lower()
-    if normalized_name:
-        result = await db.execute(
-            select(FreightBill).where(
-                FreightBill.tenant_id == tenant_id,
-                FreightBill.bill_number == bill_number,
-            )
-        )
-        for row in result.scalars().all():
-            if (row.carrier_name or "").strip().lower() == normalized_name:
+    for row in candidates:
+        if carrier_id and row.carrier_id:
+            if row.carrier_id == carrier_id:
                 return row
-
+        elif normalized_name and (row.carrier_name or "").strip().lower() == normalized_name:
+            return row
     return None
 
 
