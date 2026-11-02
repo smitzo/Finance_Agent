@@ -38,6 +38,8 @@ from langgraph.graph import StateGraph, END
 from langgraph.types import interrupt
 
 from app.config import get_settings
+from app.db.session import AsyncSessionLocal
+from app.services import audit_context
 from app.services.graph_service import get_graph_service
 from app.agent import rules
 from app.agent.rules import ValidationResult, Finding, compute_confidence
@@ -63,6 +65,7 @@ class AgentState(TypedDict):
     shipment: dict | None
     bols: list[dict]
     prior_billed_weight: float
+    prior_bill_ids: list[str]
     existing_bill_ids: list[str]
     graph_anomalies: list[dict]
 
@@ -104,10 +107,11 @@ def _contract_meets_min_weight(bill: dict, contract: dict) -> bool:
 
 async def load_context(state: AgentState) -> dict:
     """
-    Traverse the tenant-scoped graph to pull all data needed for validation: carrier, contracts covering the bill's lane, shipment, BOLs,
-    and any prior freight bills for the same shipment.
+    Load everything validation needs from PostgreSQL (the system of record):
+    carrier, contracts covering the lane, shipment, BOLs, earlier bills on the
+    shipment and earlier bills with the same number. Neo4j contributes
+    supplemental anomaly findings only, and its absence never blocks an audit.
     """
-    graph = get_graph_service()
     bill = state["bill"]
     bill_id = state["bill_id"]
     tenant_id = state.get("tenant_id", "default")
@@ -116,70 +120,40 @@ async def load_context(state: AgentState) -> dict:
     audit = [{"event": "load_context_start", "bill_id": bill_id, "ts": _now()}]
 
     carrier_id = bill.get("carrier_id")
-    carrier = None
+    async with AsyncSessionLocal() as db:
+        carrier = await audit_context.get_carrier(db, tenant_id, carrier_id)
 
-    if carrier_id:
-        carrier = await graph.get_carrier_node(tenant_id, carrier_id)
+        # A submitted but unknown carrier_id is a deterministic unknown-carrier
+        # case; the model only maps a printed name when no ID was given.
+        if not carrier and not carrier_id and bill.get("carrier_name"):
+            known = await audit_context.list_carriers(db, tenant_id)
+            matched_id = await llm_service.normalize_carrier_name(bill["carrier_name"], known)
+            if matched_id:
+                carrier_id = matched_id
+                carrier = await audit_context.get_carrier(db, tenant_id, carrier_id)
+                audit.append({"event": "carrier_fuzzy_matched", "matched_to": carrier_id, "ts": _now()})
 
-    # If carrier_id is present but unknown, do not call LLM:
-    # this is a deterministic unknown-carrier case.
-    # Only fuzzy match when carrier_id is absent.
-    if not carrier and not carrier_id and bill.get("carrier_name"):
-        all_carriers_proper = await graph.list_carriers(tenant_id)
+        ctx = await audit_context.load_audit_context(db, tenant_id, bill_id, bill, carrier_id)
 
-        matched_id = await llm_service.normalize_carrier_name(
-            bill["carrier_name"], all_carriers_proper
-        )
-        if matched_id:
-            carrier_id = matched_id
-            carrier = await graph.get_carrier_node(tenant_id, carrier_id)
-            audit.append({"event": "carrier_fuzzy_matched", "matched_to": carrier_id, "ts": _now()})
-
-    # Contract resolution
-    candidate_contracts: list[dict] = []
-    if carrier_id and bill.get("lane"):
-        candidate_contracts = await graph.get_contracts_for_lane(tenant_id, carrier_id, bill["lane"])
-
-    #  Shipment + BOL
-    shipment = None
-    bols: list[dict] = []
-    if bill.get("shipment_reference"):
-        shipment = await graph.get_shipment_node(tenant_id, bill["shipment_reference"])
-        if shipment:
-            bols = await graph.get_bols_for_shipment(tenant_id, bill["shipment_reference"])
-
-    # Prior bills for same shipment (over-billing check) 
-    prior_billed_weight = 0.0
-    dup_ids: list[str] = []
-
-    if bill.get("shipment_reference"):
-        prior_fb_ids = await graph.get_freight_bills_for_shipment(tenant_id, bill["shipment_reference"])
-        prior_fb_ids = [fid for fid in prior_fb_ids if fid != bill_id]
-
-        for fid in prior_fb_ids:
-            fb_node = await graph.get_freight_bill_node(tenant_id, fid) or {}
-            prior_billed_weight += fb_node.get("billed_weight_kg", 0)
-
-    #  Duplicate check: same bill_number across all freight bills in graph 
-    bill_number = bill.get("bill_number", "")
-    incoming_carrier_id = carrier_id or bill.get("carrier_id")
-    dup_ids = await graph.find_duplicate_bill_ids(
-        tenant_id=tenant_id,
-        bill_number=bill_number,
-        carrier_id=incoming_carrier_id,
-        carrier_name=bill.get("carrier_name"),
-        exclude_bill_id=bill_id,
-    )
-    graph_anomalies = await graph.detect_anomalies_for_bill(tenant_id, bill_id)
+    graph_anomalies: list[dict] = []
+    try:
+        graph_anomalies = await get_graph_service().detect_anomalies_for_bill(tenant_id, bill_id)
+    except Exception as exc:  # projection outage must not stop the audit
+        logger.warning("[%s] Graph anomalies unavailable: %s", bill_id, exc)
+        audit.append({"event": "graph_anomalies_unavailable", "error": str(exc)[:200], "ts": _now()})
+    # Duplicates are decided from PostgreSQL in ingestion order; the projection's
+    # order-blind duplicate signal would also flag the original bill.
+    graph_anomalies = [a for a in graph_anomalies if a.get("code") != "GRAPH_DUPLICATE_BILL"]
 
     audit.append({
         "event": "context_loaded",
         "carrier_id": carrier_id,
-        "contracts_found": len(candidate_contracts),
-        "shipment": shipment.get("id") if shipment else None,
-        "bols": len(bols),
-        "prior_billed_weight": prior_billed_weight,
-        "duplicates_found": dup_ids,
+        "contracts_found": len(ctx.contracts),
+        "shipment": ctx.shipment.get("id") if ctx.shipment else None,
+        "bols": len(ctx.bols),
+        "prior_bill_ids": ctx.prior_bill_ids,
+        "prior_billed_weight": ctx.prior_billed_weight,
+        "duplicates_found": ctx.duplicate_bill_ids,
         "graph_anomalies": len(graph_anomalies),
         "ts": _now(),
     })
@@ -187,21 +161,22 @@ async def load_context(state: AgentState) -> dict:
         "[%s] Stage=load_context done carrier_id=%s contracts=%d shipment=%s duplicates=%d",
         bill_id,
         carrier_id,
-        len(candidate_contracts),
-        shipment.get("id") if shipment else None,
-        len(dup_ids),
+        len(ctx.contracts),
+        ctx.shipment.get("id") if ctx.shipment else None,
+        len(ctx.duplicate_bill_ids),
     )
 
     return {
         "carrier": carrier,
         "tenant_id": tenant_id,
         "carrier_id": carrier_id,
-        "all_candidate_contracts": candidate_contracts,
+        "all_candidate_contracts": ctx.contracts,
         "chosen_contract": None,
-        "shipment": shipment,
-        "bols": bols,
-        "prior_billed_weight": prior_billed_weight,
-        "existing_bill_ids": dup_ids,
+        "shipment": ctx.shipment,
+        "bols": ctx.bols,
+        "prior_billed_weight": ctx.prior_billed_weight,
+        "prior_bill_ids": ctx.prior_bill_ids,
+        "existing_bill_ids": ctx.duplicate_bill_ids,
         "graph_anomalies": graph_anomalies,
         "findings": [],
         "ambiguity_note": None,
@@ -470,8 +445,8 @@ async def decide(state: AgentState) -> dict:
 async def human_review(state: AgentState) -> dict:
     """
     Pause execution using LangGraph's interrupt().
-    The graph resumes when POST /review/{id} calls agent.update_state()
-    with the reviewer's decision, which becomes the return value of interrupt().
+    The worker resumes the thread with Command(resume={...}) after POST
+    /review/{id}; that payload becomes the return value of interrupt().
     """
     logger.info(
         "[%s] Stage=human_review paused confidence=%.2f decision=%s",
@@ -490,8 +465,10 @@ async def human_review(state: AgentState) -> dict:
         ),
     })
 
+    reviewer_input = reviewer_input or {}
     reviewer_decision = reviewer_input.get("reviewer_decision", "approve")
     reviewer_notes = reviewer_input.get("reviewer_notes", "")
+    reviewer = reviewer_input.get("reviewer")
 
     return {
         "reviewer_decision": reviewer_decision,
@@ -499,6 +476,7 @@ async def human_review(state: AgentState) -> dict:
         "audit": [{
             "event": "human_review_received",
             "reviewer_decision": reviewer_decision,
+            "reviewer": reviewer,
             "ts": _now(),
         }],
     }
