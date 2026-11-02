@@ -24,7 +24,10 @@ from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workf
 from app.services.admin_data_service import clear_all_data
 from app.services.demo_data_service import clear_demo_data, load_demo_data
 from app.services.freight_service import (
+    BillNotFound,
+    InvalidBillState,
     apply_reviewer_decision,
+    reset_for_reaudit,
     create_bill,
     find_by_idempotency_key,
     find_duplicate_bill,
@@ -247,7 +250,7 @@ async def _ingest_one_bill(
     await db.commit()
 
     if queue_agent:
-        freight_bill.celery_task_id = enqueue_bill(bill_id, bill_data, correlation_id)
+        freight_bill.celery_task_id = enqueue_bill(bill_id, tenant_id, correlation_id)
         await db.commit()
     return {
         "id": bill_id,
@@ -470,7 +473,7 @@ async def load_and_process_demo_data(
 
     correlation_id = current_correlation_id()
     for bill_data in result["bill_payloads"]:
-        task_id = enqueue_bill(bill_data["id"], bill_data, correlation_id)
+        task_id = enqueue_bill(bill_data["id"], tenant_id, correlation_id)
         freight_bill = await get_bill(db, bill_data["id"], tenant_id)
         if freight_bill:
             freight_bill.correlation_id = correlation_id
@@ -590,7 +593,7 @@ async def ingest_freight_bill(
     rejected = len(results) - accepted
     for item in accepted_bill_items:
         bill_data = item["bill"]
-        task_id = enqueue_bill(bill_data["id"], bill_data, item["correlation_id"])
+        task_id = enqueue_bill(bill_data["id"], tenant_id, item["correlation_id"])
         freight_bill = await get_bill(db, bill_data["id"], tenant_id)
         if freight_bill:
             freight_bill.celery_task_id = task_id
@@ -695,45 +698,62 @@ async def review_queue(
     ]
 
 
-@router.post("/review/{bill_id}")
+@router.post("/review/{bill_id}", status_code=202)
 async def submit_review(
     bill_id: str,
     payload: ReviewDecisionIn,
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
+    user: AuthenticatedUser = Depends(require_current_user),
 ) -> dict:
-    fb = await get_bill(db, bill_id, tenant_id)
-    if not fb:
-        raise HTTPException(status_code=404, detail=f"Freight bill {bill_id} not found")
-    if fb.status != FreightBillStatus.awaiting_review:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Bill {bill_id} is not in awaiting_review state (current: {fb.status})",
+    try:
+        updated = await apply_reviewer_decision(
+            db,
+            bill_id=bill_id,
+            reviewer_decision=payload.reviewer_decision,
+            reviewer_notes=payload.reviewer_notes,
+            tenant_id=tenant_id,
+            reviewer=user.username,
+            correlation_id=current_correlation_id(),
         )
-    if not fb.thread_id:
-        raise HTTPException(status_code=500, detail="No thread_id found — cannot resume agent")
+    except BillNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidBillState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    updated = await apply_reviewer_decision(
-        db,
-        bill_id=bill_id,
-        reviewer_decision=payload.reviewer_decision,
-        reviewer_notes=payload.reviewer_notes,
-        tenant_id=tenant_id,
-    )
     logger.info("[%s] Reviewer decision submitted (%s)", bill_id, payload.reviewer_decision)
-    correlation_id = current_correlation_id()
-    updated.correlation_id = correlation_id
     updated.celery_task_id = enqueue_review_resume(
         bill_id,
         tenant_id,
         updated.thread_id or "",
         payload.reviewer_decision,
         payload.reviewer_notes,
-        correlation_id,
+        updated.correlation_id or "",
+        user.username,
     )
     await db.commit()
-    return {"id": bill_id, "message": "Review submitted and queued for agent resume"}
+    return {"id": bill_id, "status": "processing", "message": "Review submitted and queued for agent resume"}
+
+
+@router.post("/freight-bills/{bill_id}/reaudit", status_code=202)
+async def reaudit_freight_bill(
+    bill_id: str,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: str = Depends(tenant_from_header),
+    user: AuthenticatedUser = Depends(require_current_user),
+) -> dict:
+    try:
+        fb = await reset_for_reaudit(db, bill_id, tenant_id, actor=user.username,
+                                     correlation_id=current_correlation_id())
+    except BillNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidBillState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # Commit before publishing so the worker's claim sees the pending status.
+    await db.commit()
+    fb.celery_task_id = enqueue_bill(bill_id, tenant_id, fb.correlation_id or "")
+    await db.commit()
+    return {"id": bill_id, "status": "pending", "message": "Bill queued for a fresh audit"}
 
 
 @router.get("/freight-bills/{bill_id}/audit")

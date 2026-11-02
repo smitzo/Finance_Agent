@@ -29,10 +29,10 @@ def test_enqueue_bill_returns_celery_task_id(monkeypatch) -> None:
 
     monkeypatch.setattr(tasks.process_bill_task, "delay", fake_delay)
 
-    task_id = tasks.enqueue_bill("FB-1", {"tenant_id": "acme"}, "corr-1")
+    task_id = tasks.enqueue_bill("FB-1", "acme", "corr-1")
 
     assert task_id == "task-123"
-    assert captured["args"] == ("FB-1", {"tenant_id": "acme"}, "corr-1")
+    assert captured["args"] == ("FB-1", "acme", "corr-1")
 
 
 def test_enqueue_review_resume_returns_celery_task_id(monkeypatch) -> None:
@@ -49,4 +49,4 @@ def test_enqueue_review_resume_returns_celery_task_id(monkeypatch) -> None:
     )
 
     assert task_id == "task-456"
-    assert captured["args"][-1] == "corr-2"
+    assert captured["args"][5] == "corr-2"

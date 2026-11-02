@@ -174,6 +174,7 @@ class FreightBillStatus(str, enum.Enum):
     approved = "approved"
     disputed = "disputed"
     rejected = "rejected"
+    failed = "failed"
 
 
 class FreightBill(Base):
@@ -184,6 +185,7 @@ class FreightBill(Base):
         Index("ix_freight_bills_tenant_status_created", "tenant_id", "status", "created_at"),
         Index("ix_freight_bills_tenant_workflow_status", "tenant_id", "workflow_type", "status"),
         Index("ix_freight_bills_tenant_shipment", "tenant_id", "shipment_reference"),
+        Index("ix_freight_bills_tenant_shipment_created", "tenant_id", "shipment_reference", "created_at"),
     )
 
     id = Column(String, primary_key=True)
@@ -214,6 +216,7 @@ class FreightBill(Base):
     # Human review
     reviewer_decision = Column(String(30), nullable=True)
     reviewer_notes = Column(Text, nullable=True)
+    reviewed_by = Column(String(120), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
 
     # LangGraph thread id for resuming

@@ -176,8 +176,13 @@ async def persist_result(
     state: dict,
     interrupted: bool,
     tenant_id: str | None = None,
+    audit_from: int = 0,
 ) -> None:
-    """Write agent findings, decision, confidence and status back to Postgres."""
+    """Write agent findings, decision, confidence and status back to Postgres.
+
+    ``audit_from`` skips audit events already persisted for this thread (a
+    resumed thread's state still contains every earlier event).
+    """
     tenant_id = normalize_tenant_id(tenant_id or state.get("tenant_id"))
     fb = await get_bill(db, bill_id, tenant_id)
     if not fb:
@@ -201,6 +206,7 @@ async def persist_result(
         "shipment": state.get("shipment"),
         "bols_count": len(state.get("bols", [])),
         "prior_billed_weight": state.get("prior_billed_weight", 0),
+        "prior_bill_ids": state.get("prior_bill_ids", []),
         "graph_anomalies": state.get("graph_anomalies", []),
     }
     fb.evidence = {**existing_evidence, **result_evidence}
@@ -211,7 +217,7 @@ async def persist_result(
         fb.status = _map_decision_to_status(decision)
     fb.processing_completed_at = datetime.utcnow()
 
-    for ev in audit_events:
+    for ev in audit_events[audit_from:]:
         db.add(AuditLog(
             tenant_id=tenant_id,
             freight_bill_id=bill_id,
@@ -223,30 +229,117 @@ async def persist_result(
     logger.info(f"[{bill_id}] Persisted: status={fb.status}, confidence={confidence:.2f}, decision={decision}")
 
 
+class BillNotFound(LookupError):
+    pass
+
+
+class InvalidBillState(ValueError):
+    pass
+
+
+async def _locked_bill(db: AsyncSession, bill_id: str, tenant_id: str) -> FreightBill:
+    result = await db.execute(
+        select(FreightBill)
+        .where(FreightBill.id == bill_id, FreightBill.tenant_id == tenant_id)
+        .with_for_update()
+    )
+    fb = result.scalars().first()
+    if not fb:
+        raise BillNotFound(f"Freight bill {bill_id} not found")
+    return fb
+
+
 async def apply_reviewer_decision(
     db: AsyncSession,
     bill_id: str,
     reviewer_decision: str,
     reviewer_notes: str | None,
     tenant_id: str | None = None,
+    reviewer: str | None = None,
+    correlation_id: str | None = None,
 ) -> FreightBill:
+    """Accept one review under a row lock; a concurrent second decision gets InvalidBillState."""
     tenant_id = normalize_tenant_id(tenant_id)
-    fb = await get_bill(db, bill_id, tenant_id)
-    if not fb:
-        raise ValueError(f"Bill {bill_id} not found")
+    fb = await _locked_bill(db, bill_id, tenant_id)
+    if fb.status == FreightBillStatus.failed:
+        raise InvalidBillState(f"Bill {bill_id} failed during audit; re-audit it instead of reviewing")
+    if fb.status != FreightBillStatus.awaiting_review or not fb.thread_id:
+        raise InvalidBillState(f"Bill {bill_id} is not awaiting review (current: {fb.status.value if fb.status else 'unknown'})")
 
     fb.reviewer_decision = reviewer_decision
     fb.reviewer_notes = reviewer_notes
+    fb.reviewed_by = reviewer
     fb.reviewed_at = datetime.utcnow()
     fb.status = FreightBillStatus.processing
+    if correlation_id:
+        fb.correlation_id = correlation_id
 
     db.add(AuditLog(
         tenant_id=tenant_id,
         freight_bill_id=bill_id,
         event="reviewer_decision_submitted",
-        detail={"decision": reviewer_decision, "notes": reviewer_notes},
+        detail={"decision": reviewer_decision, "notes": reviewer_notes, "actor": reviewer,
+                "correlation_id": correlation_id},
     ))
     await db.commit()
+    return fb
+
+
+STALE_PENDING_SECONDS = 120
+
+RESULT_EVIDENCE_KEYS = {
+    "findings", "chosen_contract", "ambiguity_note", "shipment", "bols_count",
+    "prior_billed_weight", "prior_bill_ids", "graph_anomalies",
+}
+
+
+async def reset_for_reaudit(
+    db: AsyncSession,
+    bill_id: str,
+    tenant_id: str | None,
+    actor: str | None = None,
+    correlation_id: str | None = None,
+    reason: str = "reaudit_requested",
+    changes: dict | None = None,
+) -> FreightBill:
+    """Clear the previous outcome and return the bill to pending for a fresh thread."""
+    tenant_id = normalize_tenant_id(tenant_id)
+    fb = await _locked_bill(db, bill_id, tenant_id)
+    # A pending bill whose queue message was lost (publish failure, broker
+    # flush) can be re-queued once it has been idle; the worker claim is atomic,
+    # so a late original message is harmless.
+    last_touch = fb.updated_at or fb.created_at
+    stale_pending = (
+        fb.status == FreightBillStatus.pending
+        and last_touch is not None
+        and (datetime.utcnow() - last_touch).total_seconds() >= STALE_PENDING_SECONDS
+    )
+    if fb.status in {FreightBillStatus.pending, FreightBillStatus.processing} and not stale_pending:
+        raise InvalidBillState(f"Bill {bill_id} is already {fb.status.value}; wait for the current audit to finish")
+
+    previous = {"status": fb.status.value if fb.status else None, "decision": fb.decision,
+                "confidence": fb.confidence_score}
+    fb.status = FreightBillStatus.pending
+    fb.decision = None
+    fb.confidence_score = None
+    fb.decision_reason = None
+    fb.reviewer_decision = None
+    fb.reviewer_notes = None
+    fb.reviewed_by = None
+    fb.reviewed_at = None
+    fb.thread_id = None
+    fb.processing_started_at = None
+    fb.processing_completed_at = None
+    fb.evidence = {k: v for k, v in (fb.evidence or {}).items() if k not in RESULT_EVIDENCE_KEYS} or None
+    if correlation_id:
+        fb.correlation_id = correlation_id
+    db.add(AuditLog(
+        tenant_id=tenant_id,
+        freight_bill_id=bill_id,
+        event=reason,
+        detail={"actor": actor, "previous": previous, "changes": changes, "correlation_id": correlation_id},
+    ))
+    await db.flush()
     return fb
 
 
