@@ -37,7 +37,16 @@ class Settings(BaseSettings):
     # Multi-tenancy
     default_tenant_id: str = "default"
 
-    # Authentication bootstrap user. Replace with DB-backed users before public deployment.
+    # Workspace accounts use DB users and bearer sessions. The environment
+    # identities below are for local development and seeding scripts only;
+    # set BOOTSTRAP_AUTH_ENABLED=false (and change the passwords) for any
+    # shared deployment.
+    bootstrap_auth_enabled: bool = True
+    session_ttl_hours: int = 12
+    reserved_tenant_ids: str = "default,demo,admin,api,www"
+    # Comma-separated browser origins allowed to call the API directly. The
+    # bundled frontend uses a same-origin /api proxy and needs none.
+    cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     admin_username: str = "admin"
     admin_password: str = "admin"
     demo_tenant_id: str = "demo"

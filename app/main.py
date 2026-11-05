@@ -15,7 +15,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
+from app.api.accounts_routes import router as accounts_router
 from app.api.dashboard_routes import router as dashboard_router
+from app.api.records_routes import router as records_router
 from app.api.routes import router as api_router
 from app.config import get_settings
 from app.db.session import AsyncSessionLocal, database_url, engine
@@ -50,12 +52,15 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+_cors_origins = [o.strip() for o in settings.cors_allowed_origins.split(",") if o.strip()]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Tenant-ID", "X-Correlation-ID"],
+        expose_headers=["X-Correlation-ID"],
+    )
 app.middleware("http")(correlation_middleware)
 
 dashboard_static_dir = Path(__file__).resolve().parent / "dashboard" / "static"
@@ -63,6 +68,8 @@ app.mount("/dashboard/static", StaticFiles(directory=dashboard_static_dir), name
 
 app.include_router(dashboard_router)
 app.include_router(api_router)
+app.include_router(accounts_router)
+app.include_router(records_router)
 
 
 @app.on_event("startup")

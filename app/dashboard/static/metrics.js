@@ -126,11 +126,11 @@ function renderDecisionBreakdown(metrics) {
 async function loadMetricsPage() {
   const status = document.getElementById("page-status");
   try {
-    const [metrics, bills] = await Promise.all([
+    const [metrics, page] = await Promise.all([
       fetchJson("/metrics"),
-      fetchJson("/freight-bills"),
+      fetchJson("/freight-bills?limit=10"),
     ]);
-    renderSummary(metrics, bills);
+    renderSummary(metrics, page.items);
     renderStatusBreakdown(metrics);
     renderDecisionBreakdown(metrics);
     status.textContent = `Updated ${new Date().toLocaleTimeString()}`;

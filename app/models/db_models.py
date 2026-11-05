@@ -8,7 +8,7 @@ source of truth for billing workflow state.
 
 from datetime import datetime
 from sqlalchemy import (
-    Column, String, Integer, Float, Boolean, DateTime, Text, JSON,
+    Column, String, Integer, Float, Boolean, DateTime, Text, JSON, Numeric,
     ForeignKey, Enum as SAEnum, UniqueConstraint, Index,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
@@ -80,11 +80,36 @@ class AppUser(Base):
     display_name = Column(String(120), nullable=False)
     email = Column(String(200), nullable=False)
     password_hash = Column(String(255), nullable=False)
-    role = Column(String(30), nullable=False, default="operator", server_default="operator")
+    role = Column(String(30), nullable=False, default="reviewer", server_default="reviewer")  # viewer | reviewer | admin
     status = Column(String(20), nullable=False, default="active", server_default="active")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     company = relationship("Company", back_populates="users")
+
+
+class UserSession(Base):
+    """Opaque bearer session. Only the SHA-256 of the token is stored.
+
+    Bootstrap (environment) identities have no app_users row, so the identity
+    is snapshotted here and ``user_id`` is optional.
+    """
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        Index("ix_user_sessions_tenant_user", "tenant_id", "user_id"),
+    )
+
+    token_hash = Column(String(64), primary_key=True)
+    tenant_id = Column(String(64), nullable=False)
+    user_id = Column(String, ForeignKey("app_users.id", ondelete="CASCADE"), nullable=True)
+    username = Column(String(80), nullable=False)
+    display_name = Column(String(120), nullable=False)
+    email = Column(String(200), nullable=True)
+    role = Column(String(30), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    last_seen_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
 
 
 # Reference data (loaded from seed)
@@ -199,12 +224,14 @@ class FreightBill(Base):
     shipment_reference = Column(String, nullable=True)
     lane = Column(String(30))
     billed_weight_kg = Column(Float)
-    rate_per_kg = Column(Float)
+    # Money is stored exactly; the ORM hands floats to rules and JSON.
+    rate_per_kg = Column(Numeric(12, 4, asdecimal=False))
     billing_unit = Column(String(20), default="kg")
-    base_charge = Column(Float)
-    fuel_surcharge = Column(Float)
-    gst_amount = Column(Float)
-    total_amount = Column(Float)
+    base_charge = Column(Numeric(14, 2, asdecimal=False))
+    fuel_surcharge = Column(Numeric(14, 2, asdecimal=False))
+    gst_amount = Column(Numeric(14, 2, asdecimal=False))
+    total_amount = Column(Numeric(14, 2, asdecimal=False))
+    approved_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
 
     # Processing state
     status = Column(SAEnum(FreightBillStatus), default=FreightBillStatus.pending)
@@ -218,6 +245,12 @@ class FreightBill(Base):
     reviewer_notes = Column(Text, nullable=True)
     reviewed_by = Column(String(120), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
+
+    # Dispute resolution
+    resolution = Column(String(30), nullable=True)          # credit_note | withdrawn | upheld
+    resolution_notes = Column(Text, nullable=True)
+    resolved_by = Column(String(120), nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
 
     # LangGraph thread id for resuming
     thread_id = Column(String, nullable=True)

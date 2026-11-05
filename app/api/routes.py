@@ -1,5 +1,9 @@
 """
-API Routes: HTTP endpoints for freight bill ingestion, review, and observability.
+API routes: freight bill intake, lifecycle, review, disputes, admin tools and metrics.
+
+Every route is scoped to the caller's own tenant (``current_tenant``). Reads
+need any role; intake, corrections, re-audits, reviews and dispute resolution
+need reviewer; deletes and admin tools need admin.
 """
 
 from __future__ import annotations
@@ -7,41 +11,57 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import parse_bill_date
-from app.auth import AuthenticatedUser, require_admin, require_current_user
+from app.auth import AuthenticatedUser, current_tenant, require_admin, require_reviewer
 from app.db.session import get_db
-from app.models.db_models import AuditLog, Company, PartnerFirm, FreightBillStatus
+from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
 from app.observability import current_correlation_id
-from app.tenancy import tenant_from_header
 from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workflow
 from app.services.admin_data_service import clear_all_data
+from app.services.bill_views import bill_detail, bill_summary
 from app.services.demo_data_service import clear_demo_data, load_demo_data
 from app.services.freight_service import (
     BillNotFound,
     InvalidBillState,
     apply_reviewer_decision,
-    reset_for_reaudit,
     create_bill,
     find_by_idempotency_key,
     find_duplicate_bill,
     get_audit_entries,
     get_bill,
-    get_metrics,
-    list_bills,
     list_review_queue,
+    reset_for_reaudit,
 )
 from app.services.graph_service import get_graph_service
+from app.services.metrics_service import get_metrics
 from app.worker.tasks import enqueue_bill, enqueue_review_resume
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+EDITABLE_STATUSES = {
+    FreightBillStatus.awaiting_review,
+    FreightBillStatus.disputed,
+    FreightBillStatus.rejected,
+    FreightBillStatus.failed,
+}
+SORTS = {
+    "created_at": FreightBill.created_at,
+    "updated_at": FreightBill.updated_at,
+    "bill_date": FreightBill.bill_date,
+    "bill_number": FreightBill.bill_number,
+    "total_amount": FreightBill.total_amount,
+    "confidence_score": FreightBill.confidence_score,
+    "carrier_name": FreightBill.carrier_name,
+}
 
 
 class FreightBillIn(BaseModel):
@@ -75,80 +95,42 @@ class FreightBillIn(BaseModel):
 
 class ReviewDecisionIn(BaseModel):
     reviewer_decision: Literal["approve", "dispute", "reject"]
-    reviewer_notes: str | None = None
+    reviewer_notes: str | None = Field(default=None, max_length=4000)
 
 
-class FreightBillOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+class FreightBillPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    id: str
-    tenant_id: str
-    workflow_type: str
-    idempotency_key: str | None
-    carrier_name: str
-    bill_number: str
-    bill_date: str
-    lane: str
-    total_amount: float
-    status: str
-    confidence_score: float | None
-    decision: str | None
-    decision_reason: str | None
-    evidence: Any | None
-    reviewer_decision: str | None
-    reviewer_notes: str | None
-    reviewed_at: datetime | None
-    created_at: datetime
+    carrier_id: str | None = None
+    carrier_name: str | None = Field(default=None, min_length=1, max_length=200)
+    bill_number: str | None = Field(default=None, min_length=1, max_length=100)
+    bill_date: str | None = None
+    shipment_reference: str | None = None
+    lane: str | None = Field(default=None, min_length=3, max_length=30)
+    billed_weight_kg: float | None = Field(default=None, gt=0)
+    rate_per_kg: float | None = Field(default=None, gt=0)
+    billing_unit: str | None = Field(default=None, min_length=1, max_length=20)
+    base_charge: float | None = Field(default=None, ge=0)
+    fuel_surcharge: float | None = Field(default=None, ge=0)
+    gst_amount: float | None = Field(default=None, ge=0)
+    total_amount: float | None = Field(default=None, gt=0)
+    note: str | None = Field(default=None, max_length=2000)
 
-
-class PartnerFirmOut(BaseModel):
-    id: str
-    name: str
-    firm_type: str
-    registration_number: str | None
-    gstin: str | None
-    contact_name: str
-    contact_email: str
-    contact_phone: str | None
-    status: str
+    @field_validator("bill_date", mode="before")
+    @classmethod
+    def normalize_bill_date(cls, value: object) -> str | None:
+        if value in (None, ""):
+            return None
+        parsed = parse_bill_date(value)
+        if parsed is None:
+            raise ValueError("bill_date must be YYYY-MM-DD, DD/MM/YYYY or DD-MM-YYYY")
+        return parsed.isoformat()
 
 
-class CompanyOut(BaseModel):
-    id: str
-    tenant_id: str
-    legal_name: str
-    display_name: str
-    gstin: str | None
-    country: str
-    timezone: str
-    billing_email: str
-    status: str
-    ca_partner_firm: PartnerFirmOut | None
-
-
-class CompanyUpsertIn(BaseModel):
-    legal_name: str = Field(min_length=2, max_length=200)
-    display_name: str = Field(min_length=2, max_length=160)
-    gstin: str | None = Field(default=None, max_length=20)
-    country: str = Field(default="IN", min_length=2, max_length=2)
-    timezone: str = Field(default="Asia/Kolkata", max_length=60)
-    billing_email: str = Field(min_length=3, max_length=200)
-
-
-class PartnerFirmUpsertIn(BaseModel):
-    name: str = Field(min_length=2, max_length=200)
-    registration_number: str | None = Field(default=None, max_length=80)
-    gstin: str | None = Field(default=None, max_length=20)
-    contact_name: str = Field(min_length=2, max_length=120)
-    contact_email: str = Field(min_length=3, max_length=200)
-    contact_phone: str | None = Field(default=None, max_length=40)
-
-
-class SessionOut(BaseModel):
-    username: str
-    role: str
-    tenant_id: str
-    is_demo: bool
+class ResolveDisputeIn(BaseModel):
+    outcome: Literal["credit_note", "withdrawn", "upheld"]
+    approved_amount: float | None = Field(default=None, gt=0)
+    notes: str | None = Field(default=None, max_length=4000)
 
 
 async def _ingest_one_bill(
@@ -280,19 +262,6 @@ async def health_graph() -> dict:
     return {**result, "timestamp": datetime.utcnow().isoformat()}
 
 
-@router.get("/session", response_model=SessionOut, tags=["Authentication"])
-async def current_session(
-    tenant_id: str = Depends(tenant_from_header),
-    user: AuthenticatedUser = Depends(require_current_user),
-) -> SessionOut:
-    return SessionOut(
-        username=user.username,
-        role=user.role,
-        tenant_id=tenant_id,
-        is_demo=user.role == "demo_admin",
-    )
-
-
 @router.get("/workflows")
 async def list_workflows() -> list[dict]:
     return [
@@ -305,154 +274,10 @@ async def list_workflows() -> list[dict]:
     ]
 
 
-@router.get("/company", response_model=CompanyOut | None)
-async def get_company_profile(
-    db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
-) -> CompanyOut | None:
-    result = await db.execute(
-        select(Company)
-        .where(Company.tenant_id == tenant_id, Company.status == "active")
-        .order_by(Company.created_at.asc())
-    )
-    company = result.scalars().first()
-    if not company:
-        return None
-
-    partner = None
-    if company.ca_partner_firm_id:
-        partner_row = await db.get(PartnerFirm, company.ca_partner_firm_id)
-        if partner_row and partner_row.tenant_id == tenant_id:
-            partner = PartnerFirmOut(
-                id=partner_row.id,
-                name=partner_row.name,
-                firm_type=partner_row.firm_type,
-                registration_number=partner_row.registration_number,
-                gstin=partner_row.gstin,
-                contact_name=partner_row.contact_name,
-                contact_email=partner_row.contact_email,
-                contact_phone=partner_row.contact_phone,
-                status=partner_row.status,
-            )
-
-    return CompanyOut(
-        id=company.id,
-        tenant_id=company.tenant_id,
-        legal_name=company.legal_name,
-        display_name=company.display_name,
-        gstin=company.gstin,
-        country=company.country,
-        timezone=company.timezone,
-        billing_email=company.billing_email,
-        status=company.status,
-        ca_partner_firm=partner,
-    )
-
-
-@router.put("/company", response_model=CompanyOut)
-async def upsert_company_profile(
-    payload: CompanyUpsertIn,
-    db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_admin),
-) -> CompanyOut:
-    result = await db.execute(
-        select(Company).where(Company.tenant_id == tenant_id).order_by(Company.created_at.asc())
-    )
-    company = result.scalars().first()
-    if company is None:
-        company = Company(id=f"COM-{uuid.uuid4().hex[:10].upper()}", tenant_id=tenant_id)
-        db.add(company)
-    for field, value in payload.model_dump().items():
-        setattr(company, field, value)
-    company.status = "active"
-    await db.commit()
-    await db.refresh(company)
-    return CompanyOut(
-        id=company.id,
-        tenant_id=company.tenant_id,
-        legal_name=company.legal_name,
-        display_name=company.display_name,
-        gstin=company.gstin,
-        country=company.country,
-        timezone=company.timezone,
-        billing_email=company.billing_email,
-        status=company.status,
-        ca_partner_firm=None,
-    )
-
-
-@router.get("/partner-firms", response_model=list[PartnerFirmOut])
-async def list_partner_firms(
-    db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
-) -> list[PartnerFirmOut]:
-    result = await db.execute(
-        select(PartnerFirm)
-        .where(PartnerFirm.tenant_id == tenant_id)
-        .order_by(PartnerFirm.created_at.asc())
-    )
-    return [
-        PartnerFirmOut(
-            id=firm.id,
-            name=firm.name,
-            firm_type=firm.firm_type,
-            registration_number=firm.registration_number,
-            gstin=firm.gstin,
-            contact_name=firm.contact_name,
-            contact_email=firm.contact_email,
-            contact_phone=firm.contact_phone,
-            status=firm.status,
-        )
-        for firm in result.scalars().all()
-    ]
-
-
-@router.post("/partner-firms", response_model=PartnerFirmOut)
-async def upsert_partner_firm(
-    payload: PartnerFirmUpsertIn,
-    db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_admin),
-) -> PartnerFirmOut:
-    result = await db.execute(
-        select(PartnerFirm).where(
-            PartnerFirm.tenant_id == tenant_id,
-            PartnerFirm.name == payload.name,
-        )
-    )
-    partner = result.scalars().first()
-    if partner is None:
-        partner = PartnerFirm(
-            id=f"PF-{uuid.uuid4().hex[:10].upper()}",
-            tenant_id=tenant_id,
-            firm_type="ca_firm",
-        )
-        db.add(partner)
-    for field, value in payload.model_dump().items():
-        setattr(partner, field, value)
-    partner.status = "active"
-    await db.commit()
-    await db.refresh(partner)
-    return PartnerFirmOut(
-        id=partner.id,
-        name=partner.name,
-        firm_type=partner.firm_type,
-        registration_number=partner.registration_number,
-        gstin=partner.gstin,
-        contact_name=partner.contact_name,
-        contact_email=partner.contact_email,
-        contact_phone=partner.contact_phone,
-        status=partner.status,
-    )
-
-
 @router.post("/admin/rebuild-graph", tags=["Admin"], summary="Rebuild in-memory graph")
 async def rebuild_graph(
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
+    tenant_id: str = Depends(current_tenant),
     _: AuthenticatedUser = Depends(require_admin),
 ) -> dict:
     graph_service = get_graph_service()
@@ -463,7 +288,7 @@ async def rebuild_graph(
 @router.post("/admin/demo/load", status_code=202, tags=["Admin"], summary="Load and process demo data")
 async def load_and_process_demo_data(
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
+    tenant_id: str = Depends(current_tenant),
     _: AuthenticatedUser = Depends(require_admin),
 ) -> dict:
     result = await load_demo_data(db, tenant_id)
@@ -507,7 +332,7 @@ async def load_and_process_demo_data(
 @router.delete("/admin/demo", tags=["Admin"], summary="Remove demo data")
 async def remove_demo_data(
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
+    tenant_id: str = Depends(current_tenant),
     _: AuthenticatedUser = Depends(require_admin),
 ) -> dict:
     removed = await clear_demo_data(db, tenant_id)
@@ -524,7 +349,7 @@ async def remove_demo_data(
 async def remove_all_data(
     confirm: str | None = None,
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
+    tenant_id: str = Depends(current_tenant),
     _: AuthenticatedUser = Depends(require_admin),
 ) -> dict:
     if confirm != "DELETE_ALL":
@@ -547,8 +372,8 @@ async def remove_all_data(
 async def ingest_freight_bill(
     payload: FreightBillIn | list[FreightBillIn],
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
+    tenant_id: str = Depends(current_tenant),
+    _: AuthenticatedUser = Depends(require_reviewer),
 ) -> dict:
     # Backward-compatible single ingest
     if isinstance(payload, FreightBillIn):
@@ -607,95 +432,169 @@ async def ingest_freight_bill(
     }
 
 
-@router.get("/freight-bills/{bill_id}", response_model=FreightBillOut)
-async def get_freight_bill(
-    bill_id: str,
+@router.get("/freight-bills")
+async def list_freight_bills(
+    status: str | None = Query(None, description="Comma-separated statuses"),
+    q: str | None = Query(None, max_length=100),
+    carrier_id: str | None = None,
+    shipment_reference: str | None = None,
+    date_from: str | None = Query(None, description="Bill date from (inclusive)"),
+    date_to: str | None = Query(None, description="Bill date to (inclusive)"),
+    sort: str = "-created_at",
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
-) -> FreightBillOut:
+    tenant_id: str = Depends(current_tenant),
+) -> dict:
+    conditions = [FreightBill.tenant_id == tenant_id]
+    if status:
+        try:
+            statuses = [FreightBillStatus(s.strip()) for s in status.split(",") if s.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Unknown status in '{status}'") from exc
+        if statuses:
+            conditions.append(FreightBill.status.in_(statuses))
+    if q:
+        like = f"%{q.strip()}%"
+        conditions.append(or_(
+            FreightBill.id.ilike(like),
+            FreightBill.bill_number.ilike(like),
+            FreightBill.carrier_name.ilike(like),
+            FreightBill.shipment_reference.ilike(like),
+            FreightBill.lane.ilike(like),
+        ))
+    if carrier_id:
+        conditions.append(FreightBill.carrier_id == carrier_id)
+    if shipment_reference:
+        conditions.append(FreightBill.shipment_reference == shipment_reference)
+    for value, op in ((date_from, "ge"), (date_to, "le")):
+        if value:
+            parsed = parse_bill_date(value)
+            if parsed is None:
+                raise HTTPException(status_code=422, detail=f"Invalid date '{value}'")
+            column = FreightBill.bill_date
+            conditions.append(column >= parsed.isoformat() if op == "ge" else column <= parsed.isoformat())
+
+    key = sort.lstrip("-+ ")
+    if key not in SORTS:
+        raise HTTPException(status_code=422, detail=f"sort must be one of {sorted(SORTS)} (prefix '-' for descending)")
+    column = SORTS[key]
+    order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
+
+    total = (await db.execute(select(func.count()).select_from(FreightBill).where(*conditions))).scalar_one()
+    rows = (await db.execute(
+        select(FreightBill).where(*conditions).order_by(order, FreightBill.id.asc()).limit(limit).offset(offset)
+    )).scalars().all()
+    return {"items": [bill_summary(fb) for fb in rows], "total": total, "limit": limit, "offset": offset}
+
+
+async def _tenant_bill(db: AsyncSession, tenant_id: str, bill_id: str) -> FreightBill:
     fb = await get_bill(db, bill_id, tenant_id)
     if not fb:
         raise HTTPException(status_code=404, detail=f"Freight bill {bill_id} not found")
-    return FreightBillOut(
-        id=fb.id,
-        tenant_id=fb.tenant_id,
-        workflow_type=fb.workflow_type,
-        idempotency_key=fb.idempotency_key,
-        carrier_name=fb.carrier_name,
-        bill_number=fb.bill_number,
-        bill_date=fb.bill_date,
-        lane=fb.lane,
-        total_amount=fb.total_amount,
-        status=fb.status.value if fb.status else "unknown",
-        confidence_score=fb.confidence_score,
-        decision=fb.decision,
-        decision_reason=fb.decision_reason,
-        evidence=fb.evidence,
-        reviewer_decision=fb.reviewer_decision,
-        reviewer_notes=fb.reviewer_notes,
-        reviewed_at=fb.reviewed_at,
-        created_at=fb.created_at,
-    )
+    return fb
 
 
-@router.get("/freight-bills")
-async def list_freight_bills(
+@router.get("/freight-bills/{bill_id}")
+async def get_freight_bill(
+    bill_id: str,
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    _: AuthenticatedUser = Depends(require_current_user),
-) -> list[dict]:
-    bills = await list_bills(db, tenant_id, limit=limit, offset=offset)
-    return [
-        {
-            "id": fb.id,
-            "tenant_id": fb.tenant_id,
-            "workflow_type": fb.workflow_type,
-            "carrier_name": fb.carrier_name,
-            "bill_number": fb.bill_number,
-            "bill_date": fb.bill_date,
-            "lane": fb.lane,
-            "total_amount": fb.total_amount,
-            "status": fb.status.value if fb.status else "unknown",
-            "confidence_score": fb.confidence_score,
-            "decision": fb.decision,
-            "decision_reason": fb.decision_reason,
-            "created_at": fb.created_at,
-        }
-        for fb in bills
-    ]
+    tenant_id: str = Depends(current_tenant),
+) -> dict:
+    return bill_detail(await _tenant_bill(db, tenant_id, bill_id))
+
+
+def _comparable(value):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
+
+
+@router.patch("/freight-bills/{bill_id}")
+async def correct_freight_bill(
+    bill_id: str,
+    payload: FreightBillPatch,
+    db: AsyncSession = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_reviewer),
+) -> dict:
+    """Correct a held, rejected or failed bill and send it for a fresh audit."""
+    tenant_id = user.tenant_id
+    fb = await _tenant_bill(db, tenant_id, bill_id)
+    if fb.status not in EDITABLE_STATUSES:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Only bills awaiting review, disputed, rejected or failed can be edited (current: {fb.status.value})",
+        )
+    requested = payload.model_dump(exclude_unset=True)
+    note = requested.pop("note", None)
+    changes = {}
+    for field, value in requested.items():
+        if value is None and field not in {"carrier_id", "shipment_reference", "rate_per_kg"}:
+            continue
+        old = getattr(fb, field)
+        if _comparable(old) != _comparable(value):
+            changes[field] = {"from": old, "to": value}
+    if not changes:
+        raise HTTPException(status_code=422, detail="No changes to apply")
+
+    new_number = requested.get("bill_number", fb.bill_number)
+    duplicate = await find_duplicate_bill(
+        db, tenant_id, new_number,
+        requested.get("carrier_id", fb.carrier_id), requested.get("carrier_name", fb.carrier_name),
+        exclude_bill_id=bill_id,
+    )
+    if duplicate:
+        raise HTTPException(status_code=409, detail=f"Bill number {new_number} is already used by {duplicate.id}")
+
+    try:
+        fb = await reset_for_reaudit(
+            db, bill_id, tenant_id, actor=user.username, correlation_id=current_correlation_id(),
+            reason="bill_edited", changes={**changes, **({"note": note} if note else {})},
+        )
+        for field, change in changes.items():
+            setattr(fb, field, change["to"])
+        fb.approved_amount = None
+        fb.resolution = fb.resolution_notes = fb.resolved_by = fb.resolved_at = None
+        await db.commit()
+    except InvalidBillState as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Another bill from this carrier already uses that number") from exc
+
+    fb.celery_task_id = enqueue_bill(bill_id, tenant_id, fb.correlation_id or "")
+    await db.commit()
+    return bill_detail(fb)
+
+
+@router.delete("/freight-bills/{bill_id}", status_code=204)
+async def delete_freight_bill(
+    bill_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_admin),
+) -> Response:
+    fb = await _tenant_bill(db, user.tenant_id, bill_id)
+    if fb.status == FreightBillStatus.processing:
+        raise HTTPException(status_code=409, detail="This bill is being audited right now; try again in a moment")
+    await db.execute(delete(AuditLog).where(AuditLog.tenant_id == user.tenant_id, AuditLog.freight_bill_id == bill_id))
+    await db.delete(fb)
+    await db.commit()
+    logger.info("[%s] Freight bill deleted by %s", bill_id, user.username)
+    try:
+        await get_graph_service().build(db, user.tenant_id)
+    except Exception as exc:
+        logger.warning("Graph projection refresh failed: %s", exc)
+    return Response(status_code=204)
 
 
 @router.get("/review-queue")
 async def review_queue(
-    db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    limit: int = Query(100, ge=1, le=1000),
+    limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    _: AuthenticatedUser = Depends(require_current_user),
+    db: AsyncSession = Depends(get_db),
+    tenant_id: str = Depends(current_tenant),
 ) -> list[dict]:
+    """Oldest first. Kept for API clients; the app uses /freight-bills?status=awaiting_review."""
     bills = await list_review_queue(db, tenant_id, limit=limit, offset=offset)
-    return [
-        {
-            "id": fb.id,
-            "tenant_id": fb.tenant_id,
-            "workflow_type": fb.workflow_type,
-            "carrier_name": fb.carrier_name,
-            "bill_number": fb.bill_number,
-            "bill_date": fb.bill_date,
-            "lane": fb.lane,
-            "total_amount": fb.total_amount,
-            "status": fb.status.value if fb.status else "unknown",
-            "confidence_score": fb.confidence_score,
-            "decision": fb.decision,
-            "decision_reason": fb.decision_reason,
-            "evidence": fb.evidence,
-            "created_at": fb.created_at,
-        }
-        for fb in bills
-    ]
+    return [{**bill_summary(fb), "decision_reason": fb.decision_reason, "evidence": fb.evidence} for fb in bills]
 
 
 @router.post("/review/{bill_id}", status_code=202)
@@ -703,9 +602,9 @@ async def submit_review(
     bill_id: str,
     payload: ReviewDecisionIn,
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    user: AuthenticatedUser = Depends(require_current_user),
+    user: AuthenticatedUser = Depends(require_reviewer),
 ) -> dict:
+    tenant_id = user.tenant_id
     try:
         updated = await apply_reviewer_decision(
             db,
@@ -739,12 +638,14 @@ async def submit_review(
 async def reaudit_freight_bill(
     bill_id: str,
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    user: AuthenticatedUser = Depends(require_current_user),
+    user: AuthenticatedUser = Depends(require_reviewer),
 ) -> dict:
+    tenant_id = user.tenant_id
     try:
         fb = await reset_for_reaudit(db, bill_id, tenant_id, actor=user.username,
                                      correlation_id=current_correlation_id())
+        fb.approved_amount = None
+        fb.resolution = fb.resolution_notes = fb.resolved_by = fb.resolved_at = None
     except BillNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except InvalidBillState as exc:
@@ -756,21 +657,80 @@ async def reaudit_freight_bill(
     return {"id": bill_id, "status": "pending", "message": "Bill queued for a fresh audit"}
 
 
+@router.post("/freight-bills/{bill_id}/resolve-dispute")
+async def resolve_dispute(
+    bill_id: str,
+    payload: ResolveDisputeIn,
+    db: AsyncSession = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_reviewer),
+) -> dict:
+    """Close a dispute: credit note (pay less), withdrawn (pay nothing) or upheld (pay in full)."""
+    tenant_id = user.tenant_id
+    fb = (await db.execute(
+        select(FreightBill).where(FreightBill.tenant_id == tenant_id, FreightBill.id == bill_id).with_for_update()
+    )).scalars().first()
+    if fb is None:
+        raise HTTPException(status_code=404, detail=f"Freight bill {bill_id} not found")
+    if fb.status != FreightBillStatus.disputed:
+        raise HTTPException(status_code=409, detail=f"Bill {bill_id} is not disputed (current: {fb.status.value})")
+
+    total = float(fb.total_amount or 0)
+    if payload.outcome == "credit_note":
+        if payload.approved_amount is None or not 0 < payload.approved_amount < total:
+            raise HTTPException(
+                status_code=422,
+                detail=f"A credit note needs an approved amount above 0 and below the billed {total:.2f}",
+            )
+        fb.status, fb.approved_amount = FreightBillStatus.approved, round(payload.approved_amount, 2)
+    elif payload.outcome == "upheld":
+        fb.status, fb.approved_amount = FreightBillStatus.approved, total
+    else:
+        fb.status, fb.approved_amount = FreightBillStatus.rejected, None
+
+    fb.resolution = payload.outcome
+    fb.resolution_notes = payload.notes
+    fb.resolved_by = user.username
+    fb.resolved_at = datetime.utcnow()
+    db.add(AuditLog(
+        tenant_id=tenant_id,
+        freight_bill_id=bill_id,
+        event="dispute_resolved",
+        detail={
+            "actor": user.username,
+            "outcome": payload.outcome,
+            "billed_amount": total,
+            "approved_amount": fb.approved_amount,
+            "recovered_amount": round(total - float(fb.approved_amount or 0), 2),
+            "notes": payload.notes,
+            "correlation_id": current_correlation_id(),
+        },
+    ))
+    await db.commit()
+    return bill_detail(fb)
+
+
+def _actor(event: str, detail: dict | None) -> str:
+    detail = detail or {}
+    return detail.get("actor") or detail.get("reviewer") or ("system" if event != "bill_ingested" else "api")
+
+
 @router.get("/freight-bills/{bill_id}/audit")
 async def get_audit_log(
     bill_id: str,
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
+    tenant_id: str = Depends(current_tenant),
 ) -> list[dict]:
+    await _tenant_bill(db, tenant_id, bill_id)
     entries = await get_audit_entries(db, bill_id, tenant_id)
-    return [{"event": e.event, "detail": e.detail, "created_at": e.created_at} for e in entries]
+    return [
+        {"event": e.event, "detail": e.detail, "actor": _actor(e.event, e.detail), "created_at": e.created_at}
+        for e in entries
+    ]
 
 
 @router.get("/metrics")
 async def metrics(
     db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(tenant_from_header),
-    _: AuthenticatedUser = Depends(require_current_user),
+    tenant_id: str = Depends(current_tenant),
 ) -> dict:
     return await get_metrics(db, tenant_id)
