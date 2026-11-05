@@ -4,27 +4,33 @@
 
 | Case | Current handling | Primary control |
 |---|---|---|
-| Repeated bill ID | Reject intake with conflict | PostgreSQL lookup |
+| Repeated bill ID (in any workspace) | Reject intake with conflict | PostgreSQL lookup |
 | Retried idempotency key | Return previously accepted bill | Tenant/workflow unique key |
-| Repeated carrier bill number | Reject at intake or agent decision | Service lookup plus graph/rule checks |
+| Repeated carrier bill number, including reformatted (`KRW/25-26/001` vs `krw-25-26-001`) | Reject at intake or agent decision; the later-ingested bill is the duplicate | Normalized-number lookup in PostgreSQL |
+| Missing carrier ID, name differs only in formatting | Deterministic match | `match_carrier_exactly` |
 | Missing carrier ID with similar name | Bounded fuzzy normalization | LLM service |
+| Unparseable bill date | Hard error; contract checks cannot run | `check_bill_date` |
 | Explicit unknown carrier ID | Deterministic error; skip ambiguity work | `check_carrier_known` |
 | No contract for carrier/lane | Error finding | `check_contract_active(None, ...)` |
 | Expired/future contract | Error finding | ISO-date comparisons |
-| Multiple active contracts | Filter by date/minimum weight, then model or closest-rate fallback | `resolve_ambiguity` |
-| Rate within 2% | Accept as match | Relative tolerance |
-| Rate 2-5% away | Warning | `check_rate` |
-| Rate more than 5% away | Error | `check_rate` |
+| Shipment names its contract | That contract is used; no ambiguity penalty | `resolve_ambiguity` |
+| Multiple active contracts | Filter by date/minimum weight, then model or lowest-rate fallback; penalty only if still ambiguous | `resolve_ambiguity` |
+| Billed rate above contract | Error (any overcharge beyond `RATE_OVERCHARGE_TOLERANCE_PCT`, 0.25% by default) | `check_rate` |
+| Billed rate below contract | Warning | `check_rate` |
+| GST not at the contracted or a valid slab rate | Error when overcharged; reverse charge and unverifiable cases are noted | `check_gst` |
+| Full-truckload contract | Base charge = rate per truck × trucks needed | `expected_base_charge` |
 | Minimum charge | Expected base is max(weight x rate, minimum) | `check_base_charge` |
 | Revised surcharge | Select revised percentage on/after revision date | `check_fuel_surcharge` |
 | FTL contract with kg bill | Use alternate kg rate when present; otherwise warn | `check_uom_mismatch` |
 | Multiple BOLs | Sum actual weight | `check_weight_vs_bol` |
-| Prior partial billing | Subtract prior connected bill weight | Graph context plus weight rule |
+| Prior partial billing | Subtract the weight of bills ingested earlier on the shipment (not rejected) | PostgreSQL context plus weight rule |
+| Full re-bill after a partial | Later bill exceeds remaining delivered weight: error | `check_weight_vs_bol` |
+| Two bills compete for the same delivered weight | The earlier-ingested claim wins; the later is held until a person rejects or withdraws one and re-audits the other | Ingestion order |
 | Missing BOL | Warning and confidence reduction | `check_weight_vs_bol` |
 | Overbilled weight | Hard error/dispute | Rule plus graph anomaly |
 | Underbilled weight | Warning | Weight rule |
-| Inconsistent total | Hard error; skip model | `check_total_amount` |
-| Model unavailable | Deterministic fallback or no fuzzy match | LLM service |
+| Inconsistent total (beyond ₹1) | Hard error; skip model | `check_total_amount` |
+| Model unavailable | Deterministic fallback or no fuzzy match; reviewed bills never wait on the model | LLM service |
 | Model quota storm | Open cooldown circuit | Process-local circuit breaker |
 
 ## Infrastructure failures
@@ -32,28 +38,29 @@
 | Failure | Current behavior | Recommended operational response |
 |---|---|---|
 | API restart after enqueue | Worker continues | Trace with correlation ID |
-| Worker loss during task | Late-acked task is re-delivered | Check idempotency of side effects and duplicate audit entries |
-| Redis unavailable | Enqueue fails; bill may remain pending | Alert and requeue pending bills; implement outbox |
+| Worker loss during task | Late-acked task is re-delivered; its own task ID may re-claim the bill | Trace with correlation ID |
+| Redis unavailable | Enqueue fails; bill may remain pending | Re-audit re-queues a pending bill idle for 2 minutes; implement an outbox |
+| Transient database or network error in a worker | Bill returns to `pending` and the task retries with backoff | Watch `agent_retry_scheduled` events |
+| Non-transient agent error | Bill becomes `failed` with the error recorded | Correct or re-audit from the UI |
 | PostgreSQL unavailable | Health fails and processing cannot commit | Fail closed; restore database connectivity |
-| Neo4j unavailable | Graph path fails for production backend | Alert; decide whether tenant policy permits relational fallback |
+| Neo4j unavailable | Audits continue from PostgreSQL; supplemental graph anomalies are skipped and recorded | Alert and rebuild the projection |
 | LLM unavailable | Exact checks continue | Review increased unresolved/fuzzy cases |
 | Review delayed | Durable checkpoint remains | Track queue age and service-level objective |
-| Duplicate task delivery | Same bill can be processed twice today | Add processing lease/idempotent task state |
+| Duplicate task delivery | Atomic claim; the second task is skipped | None |
+| Concurrent reviews of one bill | Row lock; exactly one is accepted, the other gets `409` | None |
 
 ## Validation gaps to address
 
 These are current limitations, not implemented safeguards:
 
-- Bill and contract date strings are not strictly validated as real ISO dates at the API/model boundary.
+- Bill dates are normalized to ISO at intake and master-data dates are validated by the API, but rows loaded directly into the database are trusted.
 - Currency is implicit; cross-currency invoices and exchange-rate evidence are not modelled.
-- GST is checked only as part of internal total consistency, not recomputed from tax jurisdiction/rules.
+- GST is checked against the contracted rate or the valid slabs, not derived from place of supply, HSN/SAC or IGST/CGST split.
 - Negative values are blocked on API intake, but seed/database paths rely on trusted data.
-- Tolerance is global, not currency-, carrier-, lane-, or rule-specific.
-- Duplicate detection does not normalize punctuation/case in bill numbers.
-- Global primary keys can collide across tenants even though reads are tenant scoped.
-- Reviewer identity is not persisted from a production identity provider.
-- A committed bill and its Celery message are not atomically coupled.
-- Worker retries can repeat graph updates and audit persistence without a dedicated processing lease.
+- Tolerances are global settings, not carrier-, lane- or rule-specific.
+- Record IDs are global primary keys: an ID used in one workspace is refused in another (`409`) rather than scoped per tenant.
+- Reviewer identity comes from workspace accounts; there is no SSO, MFA or external identity provider.
+- A committed bill and its Celery message are not atomically coupled; re-audit recovers lost messages manually.
 - Neo4j projection freshness has no stored watermark or reconciliation job.
 - Bulk intake is bounded only by API request limits and per-item work; very large files need asynchronous import jobs.
 

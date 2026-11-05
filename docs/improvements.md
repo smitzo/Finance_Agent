@@ -2,22 +2,21 @@
 
 ## Current maturity
 
-The project has durable processes, migrations, queue workers, checkpoints, tenant-scoped services, graph traversal, structured logs, a full UI, and real PostgreSQL integration coverage. It is production-shaped, but its local bootstrap identity, permissive CORS, missing outbox, limited pagination, and operational gaps mean it should not be exposed directly to the public internet.
+The project has durable processes, migrations, queue workers, checkpoints, tenant-scoped services, graph traversal, structured logs, a full UI, and real PostgreSQL integration coverage. Workspace accounts with tenant-bound sessions and roles, attributed and locked reviews, idempotent workers, record management, exact money and SQL metrics are in place. It is production-shaped, but the missing identity provider and production edge, missing outbox, globally keyed IDs and operational gaps mean it should not yet be exposed directly to the public internet.
 
 ## Priority 0: security and correctness
 
-1. Replace HTTP Basic bootstrap credentials with OIDC/OAuth2, MFA, short-lived tokens, and service identities.
-2. Add role-based permissions for ingestion, review, admin/demo operations, and reference-data changes.
-3. Persist immutable reviewer identity and authorization context in audit events.
-4. Restrict CORS, terminate TLS, rate-limit endpoints, protect secrets, and add security headers.
-5. Validate dates, currency, tax regime, bill-number normalization, and tenant-safe global identifiers.
-6. Add PostgreSQL row-level security as defense in depth.
-7. Add a transactional outbox so committed work is never lost before queue publication.
-8. Add idempotent worker leases/version checks to tolerate duplicate delivery safely.
+1. Federate workspace accounts with OIDC/OAuth2 and MFA, add service identities for ERP clients, rate-limit sign-in, and disable bootstrap identities in every shared environment.
+2. Terminate TLS, rate-limit endpoints, protect secrets, and add security headers at the edge.
+3. Scope record identifiers per tenant (composite keys) instead of global primary keys.
+4. Model currency and the GST regime (place of supply, IGST/CGST split, HSN/SAC).
+5. Add PostgreSQL row-level security as defense in depth.
+6. Add a transactional outbox so committed work is never lost before queue publication.
+7. Keep an immutable history of bill edits and deletions (deletion currently removes the bill's audit rows).
 
 ## Priority 1: operational reliability
 
-1. Cursor-pagination and server-side filtering for bills, reviews, and audit events.
+1. Cursor pagination for very large registers (offset paging and server-side filters exist).
 2. Dead-letter handling, retry dashboards, manual replay, and queue-age alerts.
 3. OpenTelemetry traces across API, Celery, PostgreSQL, Neo4j, and model calls.
 4. SLOs for intake latency, processing duration, review age, error rate, and graph freshness.

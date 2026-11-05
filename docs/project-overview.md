@@ -60,7 +60,7 @@ Thresholds are configurable. Changing them is a business-policy change and shoul
 
 PostgreSQL is the source of truth for business and workflow state. Neo4j is a derived traversal store. Redis transports work but is not the workflow record. LangGraph checkpoints are durable execution state, not a replacement for the product tables.
 
-The current `admin/admin` bootstrap and tenant-scoped `demo/demo` login are local/demo controls. They are not an internet-facing identity solution. See [Improvement and scaling roadmap](improvements.md).
+Workspaces sign up, invite their team with viewer, reviewer or admin roles, and sign in with sessions bound to their workspace. The `admin/admin` bootstrap and tenant-scoped `demo/demo` logins remain for local development and must be disabled for shared deployments. See [Improvement and scaling roadmap](improvements.md).
 
 ## Success criteria
 
