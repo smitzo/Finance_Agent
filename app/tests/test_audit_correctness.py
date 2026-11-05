@@ -248,3 +248,45 @@ async def test_auto_approvals_use_template_explanations(monkeypatch):
     monkeypatch.setattr(llm_service, "_call_llm", boom)
     text = await llm_service.generate_explanation("FB-1", [], "auto_approve", 1.0)
     assert "reconcile" in text
+
+
+def test_exact_carrier_names_resolve_without_the_model(monkeypatch) -> None:
+    import asyncio
+
+    from app.agent import llm_service
+
+    async def no_model(*_args, **_kwargs):
+        raise AssertionError("model must not be called for an exact name")
+
+    monkeypatch.setattr(llm_service, "_call_llm", no_model)
+    known = [{"id": "CAR-NRL", "name": "Nilgiri Roadlines Pvt Ltd"}, {"id": "CAR-KRW", "name": "Konkan Roadways"}]
+    for printed in ("Nilgiri Roadlines Pvt Ltd", "M/s. NILGIRI ROADLINES PRIVATE LIMITED", "nilgiri  roadlines"):
+        assert asyncio.run(llm_service.normalize_carrier_name(printed, known)) == "CAR-NRL"
+
+
+def test_ambiguous_exact_names_fall_through_to_the_model(monkeypatch) -> None:
+    from app.agent import llm_service
+
+    known = [{"id": "A", "name": "Sharma Transport"}, {"id": "B", "name": "Sharma Transport Pvt Ltd"}]
+    assert llm_service.match_carrier_exactly("Sharma Transport", known) is None
+    assert llm_service.match_carrier_exactly("Unknown Movers", known) is None
+
+
+def test_reviewed_bills_are_explained_without_the_model(monkeypatch) -> None:
+    import asyncio
+
+    from app.agent import agent as agent_module
+
+    async def no_model(*_args, **_kwargs):
+        raise AssertionError("model must not be called after a human decision")
+
+    monkeypatch.setattr(agent_module.llm_service, "generate_explanation", no_model)
+    state = {
+        "bill_id": "FB-1", "decision": "flag", "confidence": 0.5, "reviewer_decision": "dispute",
+        "reviewer_notes": "Rate is above contract.",
+        "findings": [{"code": "RATE_MISMATCH", "severity": "error", "message": "Billed 12.6 vs 12.0"}],
+    }
+    result = asyncio.run(agent_module.finalize(state))
+    assert result["decision"] == "dispute"
+    assert result["explanation"].startswith("Reviewer disputed the bill: Rate is above contract.")
+    assert "Billed 12.6 vs 12.0" in result["explanation"]

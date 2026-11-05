@@ -17,6 +17,7 @@ circuit breaker all fall back silently to the deterministic path.
 from __future__ import annotations
 
 import json
+import re
 import logging
 import time
 
@@ -159,10 +160,35 @@ async def _call_llm(
         return ""
 
 
+_LEGAL_WORDS = {"M", "S", "MS", "PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "CO", "COMPANY", "INC", "CORP", "THE"}
+
+
+def carrier_name_key(name: str | None) -> str:
+    """Comparable form of a carrier name: case, punctuation, M/s and legal suffixes ignored."""
+    words = re.sub(r"[^A-Z0-9]+", " ", (name or "").upper()).split()
+    return " ".join(w for w in words if w not in _LEGAL_WORDS)
+
+
+def match_carrier_exactly(incoming_name: str, known_carriers: list[dict]) -> str | None:
+    """The one known carrier whose name is the same once formatting is ignored, else None."""
+    key = carrier_name_key(incoming_name)
+    if not key:
+        return None
+    matches = {str(c["id"]) for c in known_carriers if carrier_name_key(c.get("name")) == key}
+    return matches.pop() if len(matches) == 1 else None
+
+
 async def normalize_carrier_name(incoming_name: str, known_carriers: list[dict]) -> str | None:
-    """Return the ID of the known carrier the printed name refers to, or None."""
+    """Return the ID of the known carrier the printed name refers to, or None.
+
+    Names that match once formatting is ignored are resolved without the model,
+    so an outage never turns a known carrier into an unknown one.
+    """
     if not known_carriers:
         return None
+    exact = match_carrier_exactly(incoming_name, known_carriers)
+    if exact:
+        return exact
     known_ids = {str(c["id"]) for c in known_carriers}
 
     carrier_list = "\n".join(f"- id={c['id']}, name={c['name']}" for c in known_carriers)
