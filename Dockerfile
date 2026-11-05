@@ -6,8 +6,8 @@ ENV PORT=8000
 
 WORKDIR /app
 
-COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+COPY requirements.lock /app/requirements.lock
+RUN pip install --no-cache-dir --no-deps -r /app/requirements.lock && pip check
 
 RUN addgroup --system app && adduser --system --ingroup app app \
     && chown app:app /app

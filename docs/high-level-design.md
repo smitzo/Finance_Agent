@@ -15,8 +15,9 @@ flowchart LR
     REDIS --> WORKER[Celery workers]
     WORKER -->|business results| PG
     WORKER -->|LangGraph checkpoints| PG
-    WORKER -->|context traversal and incremental bill nodes| NEO
-    WORKER -. bounded ambiguity .-> LLM[OpenAI or Anthropic]
+    WORKER -->|audit context in ingestion order| PG
+    WORKER -->|supplemental anomalies and incremental bill nodes| NEO
+    WORKER -. bounded ambiguity .-> LLM[OpenAI]
 
     MIGRATE[One-shot migrate job] -->|Alembic schema| PG
     MIGRATE -->|checkpoint setup| PG
@@ -28,13 +29,13 @@ flowchart LR
 | Component | Owns | Does not own |
 |---|---|---|
 | React + Nginx | Operator interaction and `/api` proxy | Financial decisions or authorization policy |
-| FastAPI | Authentication, tenant resolution, validation, persistence, query APIs, enqueueing | Long-running agent execution |
+| FastAPI | Accounts and sessions, role checks, tenant binding, validation, record management, query and metrics APIs, enqueueing | Long-running agent execution |
 | Celery | New agent runs and review resumes | Durable business truth |
 | Redis | Task delivery and short-lived results | Final workflow state |
-| PostgreSQL | Transactional records, evidence, audit entries, workflow status, checkpoints | Relationship-optimized traversal |
-| Neo4j | Tenant-scoped relationship traversal and graph anomaly queries | Authoritative bill status |
+| PostgreSQL | Transactional records, the context every audit decides on, evidence, audit entries, workflow status, sessions, checkpoints | Relationship-optimized traversal |
+| Neo4j | Tenant-scoped relationship projection and supplemental anomaly queries | Authoritative bill status or audit context |
 | LangGraph | Ordered agent state machine and interrupts | Schema migrations or queue delivery |
-| LLM provider | Fuzzy carrier matching, bounded contract choice, explanation wording | Arithmetic, date boundaries, duplicates, policy thresholds |
+| OpenAI | Genuinely fuzzy carrier matching, bounded contract choice, explanation wording | Arithmetic, date boundaries, duplicates, policy thresholds, human decisions |
 | Alembic | Application-schema history | LangGraph-owned checkpoint schema |
 
 ## Deployment topology
@@ -67,12 +68,13 @@ flowchart TB
     class EDGE future
 ```
 
-The production edge shown above is a required improvement. Today, HTTP Basic bootstrap credentials and permissive CORS make the application appropriate for controlled local/demo use only.
+The application authenticates workspace users with tenant-bound bearer sessions, enforces viewer, reviewer and admin roles, and limits CORS to configured origins. The production edge (TLS, rate limiting, an external identity provider with MFA) remains a required improvement, and the environment bootstrap identities must be disabled outside local development.
 
 ## Availability and consistency choices
 
 - PostgreSQL commits a bill before it is enqueued, preventing workers from reading an uncommitted record.
 - Queue submission is currently not protected by a transactional outbox. A crash after commit but before enqueue can leave a pending record; an outbox is a priority improvement.
-- Celery uses late acknowledgement, worker-loss rejection, bounded automatic retry for connection/timeouts, and prefetch `1`.
+- Celery uses late acknowledgement, worker-loss rejection, and prefetch `1`. Workers claim bills atomically, so redelivery is harmless; transient errors return the bill to `pending` and retry with backoff, and other errors mark it `failed`.
+- Audit outcomes depend only on ingestion order, never on which worker finishes first.
 - Agent checkpoints allow review state to outlive an API or worker process.
 - Neo4j is rebuilt by API/admin flows and updated incrementally by workers to avoid destructive rebuild races.

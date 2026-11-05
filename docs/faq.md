@@ -56,11 +56,11 @@ The domain is still cohesive, and one repository keeps contracts and changes eas
 
 ### How is tenant isolation implemented?
 
-The tenant is resolved from `X-Tenant-ID` and propagated through authorization, service queries, agent state, Celery payloads, and graph node keys. Production should add row-level security and identity-bound tenant claims.
+The tenant comes from the caller's identity: a session is bound to the workspace it was issued for, and every route queries `current_tenant`. It is propagated through service queries, agent state, Celery payloads and graph node keys. Row-level security would add defense in depth for a shared database.
 
 ### Is the tenant header sufficient authorization?
 
-No. A trusted identity must be authorized for the tenant. The current bootstrap credentials are a local/demo boundary, not a production identity design.
+No, and it is no longer trusted on its own. A session sent with another workspace's `X-Tenant-ID` is refused with `403`. Only the environment bootstrap administrator, meant for local development and seeding, acts on the workspace named in the header; disable it with `BOOTSTRAP_AUTH_ENABLED=false`.
 
 ### Why are rate cards and evidence JSON?
 

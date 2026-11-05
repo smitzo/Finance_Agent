@@ -1,13 +1,12 @@
-.git
-.gitignore
-.venv
-venv
-__pycache__
-*.pyc
-*.pyo
-.pytest_cache
-.mypy_cache
-.env
-dist
-build
-*.db
+# Allowlist: the API, worker and migrate images need only these paths.
+*
+!app
+!migrations
+!scripts
+!alembic.ini
+!main.py
+!seed_data.json
+!requirements.lock
+**/__pycache__
+**/*.py[co]
+app/tests

@@ -6,14 +6,14 @@ The repository contains a React operations UI, FastAPI API, Celery worker fleet,
 
 ## Product capabilities
 
-- Ingest one bill or a bulk JSON array with optional idempotency keys.
-- Check duplicates, carrier identity, contract dates, minimum weight, rates, base charges, fuel surcharges, BOL weight, UOM, and invoice totals.
-- Traverse carrier, contract, lane, shipment, BOL, and prior-bill relationships.
-- Resolve fuzzy carrier names and overlapping contracts through a constrained model path with deterministic fallbacks.
-- Auto-approve clean bills, dispute/reject hard failures, and checkpoint review cases.
-- Resume the exact paused workflow after API or worker restarts.
-- Inspect evidence, explanations, audit history, review state, metrics, and correlation-aware logs.
-- Operate tenant company and audit-partner profiles through the UI.
+- Sign up a workspace, invite viewers, reviewers and admins, and sign in with expiring sessions bound to the workspace.
+- Maintain carriers, contracts with lane rate cards (per-kg or full-truckload, fuel-surcharge revisions, GST), shipments and their bills of lading.
+- Ingest one bill, a bulk JSON array or a CSV batch, with optional idempotency keys.
+- Check duplicates (including reformatted bill numbers), carrier identity, bill and contract dates, minimum weight and charge, rates, base charges, fuel surcharges, GST, delivered BOL weight against earlier bills, units, and totals. Any overcharge beyond rupee rounding is held; undercharges are warnings.
+- Resolve carrier names that differ only in formatting deterministically, and use OpenAI only for genuinely fuzzy names and overlapping contracts, with deterministic fallbacks.
+- Auto-approve clean bills, dispute or reject hard failures, and checkpoint review cases; correct, re-audit, delete and resolve disputes by credit note, withdrawal or upholding.
+- Resume the exact paused workflow after API or worker restarts; worker claims are idempotent and reviews are locked and attributed.
+- Inspect evidence, explanations, attributed audit history, value metrics (billed, approved, held, recovered), and correlation-aware logs.
 - Present the processing architecture through a backend-free, browser-local interactive demonstration.
 - Exercise 120 synthetic bills across clean, ambiguity, boundary, and failure scenarios.
 
@@ -22,9 +22,9 @@ The repository contains a React operations UI, FastAPI API, Celery worker fleet,
 ```bash
 cp .env.example .env
 
-# Optional: add one key to exercise model-assisted carrier normalization.
+# Optional: add an OpenAI key for fuzzy carrier names, contract overlaps and
+# reviewer-facing explanations. Every exact check runs without it.
 # OPENAI_API_KEY=...
-# or ANTHROPIC_API_KEY=...
 
 docker compose up --build -d
 docker compose ps
@@ -43,7 +43,9 @@ Open:
 
 ### Choose a workspace
 
-Local administrator:
+Create a workspace from the product UI (**Create a workspace**): you become its admin and can invite your team on the **Team** page. Sessions last 12 hours, are stored only as hashes, and are bound to their workspace; a session sent with another workspace's `X-Tenant-ID` is refused with `403`.
+
+For local development the stack also accepts environment identities (`BOOTSTRAP_AUTH_ENABLED=true`, the default). Local administrator, which acts on the workspace named in `X-Tenant-ID`:
 
 ```text
 Tenant:   default
@@ -59,15 +61,19 @@ Username: demo
 Password: demo
 ```
 
-The demo credentials are rejected outside tenant `demo`. The bootstrap administrator is intended only for controlled local development.
+The demo credentials are rejected outside tenant `demo`. Set `BOOTSTRAP_AUTH_ENABLED=false` and change both passwords for any shared deployment. The local Compose build lists these sign-ins on the sign-in screen (`VITE_SHOW_DEV_ACCOUNTS`); other frontend builds do not.
 
-Verify a session from the command line:
+Sign in from the command line and reuse the token:
 
 ```bash
-curl -u demo:demo \
-  -H 'X-Tenant-ID: demo' \
-  http://localhost:8000/session
+TOKEN=$(curl -s -X POST http://localhost:8000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"tenant_id": "demo", "username": "demo", "password": "demo"}' | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')
+
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/session
 ```
+
+Bootstrap identities may also use HTTP Basic (`curl -u demo:demo -H 'X-Tenant-ID: demo' ...`), as the examples below do; workspace users always sign in for a bearer token.
 
 ## Run the comprehensive full-stack demo
 
@@ -92,7 +98,7 @@ The 120-bill portfolio contains:
 | AI-assisted ambiguity | 40 | 20 known-carrier contract overlaps and 20 fuzzy-carrier plus contract-overlap cases |
 | Edge/control cases | 20 | Duplicate, rate, weight, total, surcharge, contract, missing evidence, UOM, minimum charge, and multi-BOL behavior |
 
-Every bill records its demo scenario and expected behavior in `evidence`. The load response also returns cohort ID lists and a scenario catalogue. Without a model key, exact checks still run, overlapping contracts use the closest-rate fallback, and fuzzy carrier names may become unknown-carrier disputes.
+Every bill records its demo scenario and expected behavior in `evidence`. The load response also returns cohort ID lists and a scenario catalogue. Without a model key, exact checks still run, carrier names that differ only in case, punctuation or legal suffixes still match, overlapping contracts use the lowest-rate fallback, and genuinely fuzzy carrier names may become unknown-carrier disputes.
 
 See [Demo scenario catalogue](docs/demo-scenarios.md) for the complete matrix.
 
@@ -124,16 +130,16 @@ flowchart LR
     REDIS --> WORKER[Celery worker]
     WORKER -->|durable checkpoints and results| PG
     WORKER -->|evidence traversal| NEO[(Neo4j)]
-    WORKER -. bounded ambiguity .-> LLM[OpenAI or Anthropic]
+    WORKER -. bounded ambiguity .-> LLM[OpenAI]
 ```
 
-1. The API authenticates the caller, resolves the tenant, validates input, checks idempotency/duplicates, commits the bill, and enqueues work.
-2. A worker creates a unique durable LangGraph thread and projects the bill into the graph.
-3. The agent loads carrier, contract, shipment, BOL, prior-bill, and graph-anomaly context.
+1. The API authenticates the caller, takes the tenant from the caller's identity, validates input, checks idempotency/duplicates, commits the bill, and enqueues its ID.
+2. A worker atomically claims the pending bill, loads it from PostgreSQL, creates a unique durable LangGraph thread, and projects the bill into the graph.
+3. The agent loads carrier, contracts, shipment, BOLs, earlier bills on the shipment and earlier bills with the same number from PostgreSQL, in ingestion order, so outcomes do not depend on worker order. Neo4j adds supplemental anomaly findings only.
 4. Deterministic Python rules evaluate exact facts. Hard blockers skip model calls.
 5. A model may normalize a missing carrier ID or choose among allowed overlapping contracts. Unavailable or invalid output has a deterministic fallback.
 6. Confidence and policy produce `auto_approve`, `flag`, `dispute`, or `reject`.
-7. `flag` interrupts and checkpoints in PostgreSQL. A reviewer later resumes the same thread.
+7. `flag` interrupts and checkpoints in PostgreSQL. A reviewer's decision is accepted once under a row lock, recorded with their name, and resumes the same thread.
 8. Final status, explanation, findings, evidence, and audit events are committed to PostgreSQL.
 
 Read the [high-level design](docs/high-level-design.md), [low-level design](docs/low-level-design.md), and [functional and technical flows](docs/flows.md) for diagrams and invariants.
@@ -153,25 +159,30 @@ This is an explainable routing heuristic, not a probability model. Production th
 
 ## API essentials
 
-Business endpoints use HTTP Basic authentication and `X-Tenant-ID`. The frontend sends the same headers through its `/api` proxy.
+Every business endpoint needs `Authorization: Bearer <token>` (or HTTP Basic for bootstrap identities) and is scoped to the caller's workspace. Viewers read; reviewers also ingest, correct, re-audit, review, resolve disputes and maintain master data; admins also delete records and manage the team, company, partners and admin tools. Lists return `{items, total, limit, offset}` (`limit` up to 500). The full contract is in OpenAPI at `/docs`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/session` | Read authenticated role, tenant, and demo status |
-| `GET` | `/workflows` | List supported workflow definitions |
+| `POST` | `/auth/signup`, `/auth/login`, `/auth/logout` | Create a workspace, sign in, sign out |
+| `GET` | `/session` | Read the signed-in identity, role and workspace |
+| `GET/POST` `PATCH/DELETE` | `/users`, `/users/{id}` | Team members and roles (admin) |
 | `POST` | `/freight-bills` | Ingest one bill or an array and queue work |
-| `GET` | `/freight-bills` | List tenant bills with limit/offset |
-| `GET` | `/freight-bills/{id}` | Read complete result and evidence |
-| `GET` | `/freight-bills/{id}/audit` | Read ordered audit events |
-| `GET` | `/review-queue` | List interrupted cases |
-| `POST` | `/review/{id}` | Submit `approve`, `dispute`, or `reject` |
-| `GET` | `/metrics` | Read status, decision, and confidence metrics |
-| `GET/PUT` | `/company` | Read or save the tenant company profile |
-| `GET/POST` | `/partner-firms` | Read or upsert audit partners |
-| `POST` | `/admin/rebuild-graph` | Rebuild the selected tenant projection |
+| `GET` | `/freight-bills` | Filter by `status` (comma list), `q`, `carrier_id`, `shipment_reference`, `date_from`, `date_to`; `sort` such as `-created_at` |
+| `GET/PATCH/DELETE` | `/freight-bills/{id}` | Read full evidence; correct a held, rejected or failed bill (re-audits it); delete |
+| `POST` | `/freight-bills/{id}/reaudit` | Run a fresh audit |
+| `POST` | `/review/{id}` | Submit `approve`, `dispute`, or `reject` (`409` if already decided) |
+| `POST` | `/freight-bills/{id}/resolve-dispute` | Close a dispute: `credit_note` (with `approved_amount`), `withdrawn` or `upheld` |
+| `GET` | `/freight-bills/{id}/audit` | Ordered audit events with their actor |
+| `GET/POST`, `GET/PATCH/DELETE` | `/carriers`, `/contracts`, `/shipments` and `/{id}` | Master data; deletes that would orphan records return `409` |
+| `POST`, `PATCH/DELETE` | `/shipments/{id}/bols`, `/bols/{id}` | Bills of lading |
+| `GET/PUT` | `/company` | Workspace company profile and audit partner |
+| `GET/POST`, `PATCH/DELETE` | `/partner-firms`, `/partner-firms/{id}` | Audit partner firms |
+| `GET` | `/metrics` | Counts plus billed, approved, held, recovered and rejected value, automation rate, backlog age, top exceptions, carrier totals and a 30-day series |
+| `GET` | `/review-queue` | Oldest-first review cases (kept for API clients) |
+| `POST` | `/admin/rebuild-graph` | Rebuild the workspace projection |
 | `POST` | `/admin/demo/load` | Load and queue the 120-bill demo |
 | `DELETE` | `/admin/demo` | Remove only demo-prefixed records |
-| `DELETE` | `/admin/data?confirm=DELETE_ALL` | Remove all selected-tenant application data |
+| `DELETE` | `/admin/data?confirm=DELETE_ALL` | Remove all of the workspace's application data |
 | `GET` | `/health`, `/health/db`, `/health/graph` | Liveness and dependency probes |
 
 ### Ingest a bill
@@ -214,7 +225,7 @@ curl -u admin:admin -X POST \
   }'
 ```
 
-The bill must currently be `awaiting_review` and have a persisted LangGraph thread.
+The bill must currently be `awaiting_review`; a second, concurrent decision receives `409`.
 
 ## Configuration
 
@@ -227,18 +238,23 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `CELERY_RESULT_BACKEND` | `redis://localhost:6379/1` | Short-lived task results |
 | `CELERY_CONCURRENCY` | `4` in Compose command | Worker child count |
 | `CHECKPOINT_POOL_SIZE` | `5` | Per-worker-process checkpoint pool cap |
-| `DEFAULT_TENANT_ID` | `default` | Fallback tenant when header is absent |
+| `DEFAULT_TENANT_ID` | `default` | Workspace for bootstrap Basic requests without `X-Tenant-ID` |
+| `BOOTSTRAP_AUTH_ENABLED` | `true` | Accept the environment identities below; disable for shared deployments |
+| `SESSION_TTL_HOURS` | `12` | Bearer session lifetime |
+| `CORS_ALLOWED_ORIGINS` | Vite dev origins | Browser origins allowed to call the API directly (the bundled UI uses its `/api` proxy) |
 | `ADMIN_USERNAME/PASSWORD` | `admin/admin` | Local bootstrap identity |
 | `DEMO_TENANT_ID/USERNAME/PASSWORD` | `demo/demo/demo` | Tenant-restricted demo identity |
 | `GRAPH_BACKEND` | `neo4j` | `neo4j` or test/local `memory` |
 | `NEO4J_URI/USER/PASSWORD/DATABASE` | environment-specific | Graph connection |
-| `LLM_PROVIDER` | `openai` in `.env.example` | Preferred `openai` or `anthropic` client |
-| `LLM_OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model name |
-| `LLM_ANTHROPIC_MODEL` | `claude-3-5-haiku-latest` | Anthropic model name |
-| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | empty | Optional model credentials |
+| `OPENAI_API_KEY` | empty | Optional; without it every model path uses its deterministic fallback |
+| `LLM_OPENAI_MODEL` | `gpt-5.4-mini` | OpenAI model name |
+| `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `20` / `2` | Per-call bound before falling back |
+| `LLM_EXPLAIN_AUTO_DECISIONS` | `false` | Also ask the model to explain automatic decisions |
+| `TOTAL_ABS_TOLERANCE` and other `*_TOLERANCE*` | see `.env.example` | Rupee rounding and weight tolerances for the exact checks |
 | `LLM_DEBUG_PAYLOADS` | `false` | Logs prompts/responses; avoid with sensitive data |
 | `AUTO_APPROVE_THRESHOLD` | `0.85` | Direct approval boundary |
 | `DISPUTE_THRESHOLD` | `0.40` | Low-confidence dispute boundary |
+| `VITE_SHOW_DEV_ACCOUNTS` | `true` in Compose, otherwise `false` | Frontend build flag listing bootstrap sign-ins |
 
 See `.env.example` for logging, circuit-breaker, graph-pool, and other settings.
 
@@ -251,7 +267,7 @@ docker compose run --rm migrate alembic current
 docker compose run --rm migrate alembic upgrade head
 ```
 
-The migration chain includes the core baseline, tenant/workflow columns, idempotency, company/partner/auth models, and worker observability columns.
+The migration chain includes the core baseline, tenant/workflow columns, idempotency, company/partner/auth models, worker observability columns, the `failed` status with reviewer attribution, and sessions, exact `NUMERIC` money and dispute resolution.
 
 LangGraph separately owns `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, and `checkpoint_migrations` through `AsyncPostgresSaver.setup()`. The one-shot `migrate` service initializes them before prefork workers start. Runtime `Base.metadata.create_all()` is intentionally not used.
 
@@ -287,8 +303,11 @@ Create a Python 3.12 environment:
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install --no-deps -r requirements.lock
+pip install -r requirements-dev.txt   # tests
 ```
+
+`requirements.txt` lists the top-level dependencies; `requirements.lock` pins the complete resolved set that images and CI install. After changing `requirements.txt`, regenerate the lock with the command at the top of `requirements.lock`.
 
 Provide reachable PostgreSQL, Redis, and Neo4j endpoints, then run:
 
@@ -308,7 +327,7 @@ Run API and worker in separate terminals. The default Compose databases are inte
 ### Fast local checks
 
 ```bash
-.venv/bin/pytest -q
+.venv/bin/pytest -q    # after pip install -r requirements-dev.txt
 
 cd frontend
 npm ci
@@ -332,7 +351,9 @@ docker compose config --quiet
 git diff --check
 ```
 
-The integration suite verifies migrated worker columns, service persistence, audit results, and a real `AsyncPostgresSaver` checkpoint round trip.
+The integration suite verifies migrated columns, service persistence, a real `AsyncPostgresSaver` checkpoint round trip, atomic worker claims, ingestion-order context, locked reviews, once-only audit events, and the accounts, permissions, record and dispute APIs over HTTP.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the whole suite against PostgreSQL with `alembic check`, builds the frontend, and builds both images on every push to `main` and every pull request.
 
 ## Observability
 
@@ -373,7 +394,7 @@ Common checks:
 - API cannot start: inspect `migrate` and PostgreSQL health first.
 - Worker remains unhealthy: inspect Redis connectivity and Celery worker name/ping output.
 - Graph health fails: verify `NEO4J_PASSWORD` is identical for the app and Neo4j service.
-- Model paths fall back: verify provider selection, key, quota, and circuit-breaker logs.
+- Model paths fall back: verify `OPENAI_API_KEY`, the model name, quota, outbound network from the worker, and circuit-breaker logs.
 - UI API errors after restart: rebuild/restart frontend only if Nginx configuration changed; its upstream dynamically re-resolves Docker DNS.
 
 ## Repository map
@@ -385,6 +406,7 @@ app/services/            Persistence, graph, demo, and admin services
 app/worker/              Celery application and task boundary
 app/models/              SQLAlchemy models
 app/tests/               Unit and PostgreSQL integration tests
+.github/workflows/       CI: tests with PostgreSQL, frontend build, images
 frontend/src/            React operations UI
 migrations/versions/     Ordered Alembic schema history
 scripts/                 Seed and checkpoint setup commands

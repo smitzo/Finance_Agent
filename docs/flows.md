@@ -24,13 +24,14 @@ flowchart TD
 
 ### Operator journey
 
-1. Sign in to a tenant workspace.
-2. Create a bill manually, submit a JSON batch, or load the synthetic demo.
-3. Monitor pending and processing bills while workers audit them.
-4. Open a bill to inspect its findings, evidence, confidence, explanation, and audit timeline.
-5. Work the review queue for paused cases.
-6. Submit `approve`, `dispute`, or `reject` with notes.
-7. Confirm the resumed bill reaches a final state.
+1. Create a workspace (or sign in) and invite reviewers and viewers.
+2. Record carriers, contracts with lane rate cards, and shipments with their BOLs.
+3. Add a bill on the intake form, import a CSV/JSON batch, or load the synthetic demo.
+4. Clean bills are approved in the background; the overview shows billed, approved, held and recovered value.
+5. Work the exceptions queue: each paused bill shows why it paused, its findings and evidence. Approve, dispute or reject with notes.
+6. Correct a held, rejected or failed bill when the carrier or data entry was wrong; it is re-audited automatically.
+7. When the carrier responds to a dispute, record a credit note, withdrawal or upheld charge.
+8. Export the approved register for payment.
 
 ## Technical intake flow
 
@@ -42,12 +43,12 @@ sequenceDiagram
     participant Queue as Redis/Celery
     participant Worker
 
-    Client->>API: POST /freight-bills + Basic auth + X-Tenant-ID
-    API->>API: authenticate, validate, bind correlation ID
+    Client->>API: POST /freight-bills + Bearer session
+    API->>API: authenticate, take tenant from identity, check reviewer role, validate, bind correlation ID
     API->>DB: check ID, idempotency key, duplicate
     API->>DB: insert bill + bill_ingested audit event
     DB-->>API: commit
-    API->>Queue: enqueue process_bill
+    API->>Queue: enqueue process_bill(bill_id, tenant_id, correlation_id)
     API->>DB: persist Celery task ID
     API-->>Client: 202 Accepted + X-Correlation-ID
     Queue-->>Worker: deliver task
@@ -63,16 +64,18 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Graph as Neo4j
     participant LG as LangGraph
-    participant Model as LLM provider
+    participant Model as OpenAI
 
-    Worker->>DB: mark processing and store thread/task IDs
-    Worker->>Graph: add current bill node
+    Worker->>DB: atomically claim pending bill, store thread/task IDs
+    Worker->>DB: load the bill
+    Worker->>Graph: add current bill node (best effort)
     Worker->>LG: start durable thread
-    LG->>Graph: load carrier/contracts/shipment/BOL/prior bills
+    LG->>DB: load carrier/contracts/shipment/BOLs and earlier-ingested bills
+    LG->>Graph: supplemental anomalies (skipped if unavailable)
     LG->>LG: run deterministic rules
     alt hard deterministic blocker
         LG->>LG: skip model calls
-    else fuzzy name or overlapping contracts
+    else genuinely fuzzy name or overlapping contracts
         LG->>Model: bounded prompt
         Model-->>LG: carrier/contract choice
         LG->>LG: deterministic fallback if unavailable/invalid
@@ -92,18 +95,18 @@ sequenceDiagram
     participant Queue as Celery
 
     Agent->>CP: interrupt and persist state
-    UI->>API: GET /review-queue
-    API-->>UI: awaiting_review bills
+    UI->>API: GET /freight-bills?status=awaiting_review
+    API-->>UI: paused bills with issues
     UI->>API: POST /review/{id}
-    API->>API: verify tenant, status, thread ID
+    API->>API: lock row, verify status and thread, record reviewer
     API->>Queue: enqueue resume_bill
-    Queue->>Agent: update human_review state
+    Queue->>Agent: Command(resume={decision, notes, reviewer})
     Agent->>CP: resume same thread
     Agent->>API: no synchronous callback
     Agent->>CP: persist final checkpoint
 ```
 
-The worker also writes the final business result to normal PostgreSQL tables. A checkpoint alone is not considered a completed product decision.
+The worker also writes the final business result to normal PostgreSQL tables, adding only the audit events created after the interrupt. A checkpoint alone is not considered a completed product decision.
 
 ## Demo load flow
 

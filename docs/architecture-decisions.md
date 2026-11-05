@@ -86,9 +86,11 @@ Row-level security is the best next defense-in-depth step for a shared-database 
 
 ## Authentication strategy
 
-HTTP Basic bootstrap users minimize local setup. The demo identity is valid only in the demo tenant. This is explicitly a controlled-environment choice.
+Workspaces own their accounts. Sign-up creates the company profile and first admin; admins invite viewers, reviewers and admins. Passwords are PBKDF2-SHA256 with 600,000 iterations. Sign-in issues an opaque random token valid for 12 hours; only its SHA-256 is stored, so a database read does not yield usable sessions, and logout, deactivation or a password reset revokes sessions server-side. A session is bound to its tenant and every route takes the tenant from the identity, so the `X-Tenant-ID` header can no longer select another workspace.
 
-Production alternatives are OIDC/OAuth2 with an identity provider, short-lived signed tokens, role and permission claims, MFA, service accounts, and immutable identity in reviewer audit events.
+Opaque sessions were chosen over signed JWTs because revocation and live role changes matter more here than avoiding one indexed lookup per request. HTTP Basic is accepted only for the environment bootstrap identities (local development and seeding scripts), so the deliberately slow password hash runs once per sign-in rather than once per request. Bootstrap identities can be disabled with `BOOTSTRAP_AUTH_ENABLED=false`.
+
+Production alternatives remain OIDC/OAuth2 with an identity provider, MFA and service accounts; the role model (`viewer < reviewer < admin`) and reviewer attribution in audit events would carry over.
 
 ## JSON evidence and rate cards
 
@@ -105,3 +107,27 @@ The trade-off is weaker database constraints and harder analytics. Frequently qu
 - Do not create application tables at runtime outside Alembic.
 - Do not authorize by a tenant header alone.
 - Do not log full model prompts or credentials by default.
+
+## Audit context comes from PostgreSQL, in ingestion order
+
+Facts that decide money (carrier, contracts, shipment, BOLs, earlier bills, duplicates) are read from PostgreSQL, the system of record, not from the Neo4j projection. "Earlier" means ingested earlier (`created_at`, then `id`). Before this, prior billed weight and duplicates came from the projection and depended on which worker finished first: the same batch could approve a re-bill in one run and hold it in the next.
+
+Ingestion order makes outcomes reproducible without an advisory lock: the first claim on delivered weight wins, the later one is held. When two bills genuinely compete, a person rejects or withdraws one and re-audits the other. Neo4j still contributes supplemental anomaly findings; its outage is recorded and never blocks an audit.
+
+## Every overcharge is held
+
+Money is compared in rupees with an absolute tolerance (₹1 by default, accepting the exact or rupee-rounded expected value), not a relative percentage. A relative 2% tolerance silently paid rate creep and padded totals on large invoices. Overcharges are errors; undercharges are warnings, since the shipper is not harmed. GST is checked against the contracted rate or the valid slabs.
+
+## Idempotent workers and locked reviews
+
+Tasks carry only identifiers. A worker claims a bill with a single conditional `UPDATE` (`pending`, or `processing` under its own task ID for redelivery), so duplicate deliveries do nothing. Transient infrastructure errors return the bill to `pending` and retry with backoff; other errors mark it `failed`, visible to operators, instead of leaving it stuck in `processing`.
+
+A review takes a row lock, accepts exactly one decision, records the reviewer, and resumes the checkpointed thread with `Command(resume=...)`, so the review step runs and is audited. A resumed thread persists only the audit events created after the interrupt. After a human decision the explanation is written from the decision and notes, so a slow model never delays applying it.
+
+## Money is NUMERIC; disputes have outcomes
+
+Amounts are `NUMERIC(14,2)` (rates `NUMERIC(12,4)`); the ORM hands floats to rule code. Disputes close as a credit note (approved at a lower `approved_amount`), withdrawn (rejected) or upheld (approved in full), recording who resolved them. Recovered value is the credit-note difference plus withdrawn disputes; bills rejected at review are reported separately because they may be re-billed.
+
+## OpenAI-only model adapter
+
+One provider keeps the bounded model paths (fuzzy carrier names, overlapping contracts, explanations) simple to configure, test and observe. Every path has a deterministic fallback, names that differ only in formatting never reach the model, and the billed rate is never shown to the model when it chooses a contract.
