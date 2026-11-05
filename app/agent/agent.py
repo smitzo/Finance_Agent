@@ -131,7 +131,8 @@ async def load_context(state: AgentState) -> dict:
             if matched_id:
                 carrier_id = matched_id
                 carrier = await audit_context.get_carrier(db, tenant_id, carrier_id)
-                audit.append({"event": "carrier_fuzzy_matched", "matched_to": carrier_id, "ts": _now()})
+                method = "exact_name" if llm_service.match_carrier_exactly(bill["carrier_name"], known) else "model"
+                audit.append({"event": "carrier_name_matched", "matched_to": carrier_id, "method": method, "ts": _now()})
 
         ctx = await audit_context.load_audit_context(db, tenant_id, bill_id, bill, carrier_id)
 
@@ -501,7 +502,18 @@ async def finalize(state: AgentState) -> dict:
         f for f in state.get("findings", [])
         if f.get("severity") == "error" and f.get("code") in deterministic_error_codes
     ]
-    if hard_errors:
+    reviewer_decision = state.get("reviewer_decision")
+    if reviewer_decision:
+        # A person decided; their decision and notes are the explanation, and a
+        # slow or unavailable model must not delay applying it.
+        verbs = {"approve": "approved", "dispute": "disputed", "reject": "rejected"}
+        issues = [f["message"] for f in findings_for_llm if f["severity"] in ("error", "warn")]
+        explanation = f"Reviewer {verbs.get(reviewer_decision, reviewer_decision)} the bill"
+        explanation += f": {state['reviewer_notes'].strip()}" if (state.get("reviewer_notes") or "").strip() else "."
+        if issues:
+            explanation += f" Audit findings: {'; '.join(issues[:3])}"
+        logger.info("[%s] Stage=finalize used the reviewer's decision as the explanation", bill_id)
+    elif hard_errors:
         top = hard_errors[0]
         explanation = (
             f"Freight bill {bill_id} {decision} due to deterministic validation failure: "

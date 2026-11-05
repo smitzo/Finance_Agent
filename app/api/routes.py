@@ -141,12 +141,13 @@ async def _ingest_one_bill(
 ) -> dict:
     bill_id = payload.id or f"FB-{uuid.uuid4().hex[:8].upper()}"
 
-    if await get_bill(db, bill_id, tenant_id):
+    # Record IDs are unique across workspaces; a taken ID is refused, never a 500.
+    if await db.get(FreightBill, bill_id):
         return {
             "id": bill_id,
             "accepted": False,
             "status": "duplicate_id",
-            "error": f"Freight bill {bill_id} already exists",
+            "error": f"Freight bill ID {bill_id} is already in use; send another ID or leave it blank",
         }
 
     bill_data = payload.model_dump()

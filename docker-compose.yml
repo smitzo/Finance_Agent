@@ -69,6 +69,8 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_SHOW_DEV_ACCOUNTS: ${VITE_SHOW_DEV_ACCOUNTS:-true}
     ports:
       - "3000:80"
     depends_on:

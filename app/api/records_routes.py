@@ -317,7 +317,7 @@ class ContractIn(BaseModel):
     carrier_id: str
     effective_date: str
     expiry_date: str
-    status: Literal["active", "expired", "suspended", "draft"] = "active"
+    status: Literal["active", "inactive", "expired", "suspended", "draft"] = "active"
     notes: str | None = Field(default=None, max_length=2000)
     rate_card: list[RateRow] = Field(min_length=1, max_length=200)
 
@@ -339,7 +339,7 @@ class ContractPatch(BaseModel):
     carrier_id: str | None = None
     effective_date: str | None = None
     expiry_date: str | None = None
-    status: Literal["active", "expired", "suspended", "draft"] | None = None
+    status: Literal["active", "inactive", "expired", "suspended", "draft"] | None = None
     notes: str | None = Field(default=None, max_length=2000)
     rate_card: list[RateRow] | None = Field(default=None, min_length=1, max_length=200)
 

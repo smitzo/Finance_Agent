@@ -1,98 +1,314 @@
-import { ArrowRight, BarChart3, Check, CheckCircle2, CircleDollarSign, FileSearch, KeyRound, Menu, Play, ShieldCheck, Sparkles, Truck, X, Zap } from "lucide-react";
-import { useState, type FormEvent } from "react";
-import { useAuth } from "../../context/AuthContext";
-import { Button } from "../../components/ui/Button";
+import { ArrowRight, BarChart3, Building2, Check, CheckCircle2, FileSearch, KeyRound, Play, ShieldCheck, Sparkles, Truck, UserPlus, Zap } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Button, focusRing } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
+import { Drawer } from "../../components/ui/Overlay";
+import { useAuth } from "../../context/AuthContext";
 
-const proof = ["Contract-aware validation", "Human-in-the-loop controls", "Every decision fully traceable"];
+type Mode = "signin" | "signup";
 
-export function AuthScreen({ onOpenDemo }: { onOpenDemo: () => void }) {
-  const { login } = useAuth();
-  const [showLogin, setShowLogin] = useState(false);
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin");
-  const [tenantId, setTenantId] = useState("default");
+const proof = ["Contract-aware validation", "Human-in-the-loop controls", "Every decision traceable"];
 
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    login({ username, password, tenantId });
-  }
+/** Bootstrap sign-ins are listed only in Vite dev mode or local builds that opt in. */
+const SHOW_DEV_ACCOUNTS = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEV_ACCOUNTS === "true";
+
+const localAccounts = [
+  { tenant: "default", user: "admin", password: "admin", note: "Local admin" },
+  { tenant: "acme", user: "admin", password: "admin", note: "Realistic dataset" },
+  { tenant: "demo", user: "demo", password: "demo", note: "Demo workspace" },
+];
+
+export function AuthScreen({ initialMode = null }: { initialMode?: Mode | null }) {
+  const { notice } = useAuth();
+  const [mode, setMode] = useState<Mode | null>(initialMode ?? (notice ? "signin" : null));
+
+  useEffect(() => {
+    if (initialMode) setMode(initialMode);
+  }, [initialMode]);
+  useEffect(() => {
+    if (notice) setMode("signin");
+  }, [notice]);
+
+  const openDemo = () => (window.location.hash = "demo");
+  const close = () => {
+    setMode(null);
+    if (window.location.hash.startsWith("#/sign")) window.history.replaceState(null, "", window.location.pathname);
+  };
 
   return (
-    <main className="min-h-screen overflow-hidden bg-[#07110f] text-white">
-      <nav className="relative z-20 mx-auto flex max-w-7xl items-center justify-between px-6 py-6 lg:px-8">
-        <a href="#top" className="flex items-center gap-3">
+    <div className="min-h-screen overflow-hidden bg-[#07110f] text-white">
+      <nav className="relative z-20 mx-auto flex max-w-7xl items-center justify-between gap-3 px-5 py-5 lg:px-8">
+        <a href="#top" className={`flex items-center gap-3 rounded-xl ${focusRing}`}>
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-[#d8ff5f] text-[#07110f]"><Truck className="h-5 w-5" /></span>
-          <span><strong className="block leading-none">FreightFlow</strong><small className="text-[10px] uppercase tracking-[0.2em] text-white/45">AI control tower</small></span>
+          <span>
+            <strong className="block leading-none">FreightFlow</strong>
+            <small className="text-[10px] uppercase tracking-[0.2em] text-white/45">Freight audit control tower</small>
+          </span>
         </a>
         <div className="hidden items-center gap-8 text-sm text-white/60 md:flex">
-          <a href="#platform" className="transition hover:text-white">Platform</a>
-          <a href="#workflow" className="transition hover:text-white">How it works</a>
-          <a href="#security" className="transition hover:text-white">Controls</a>
+          <a href="#platform" className="hover:text-white">Platform</a>
+          <a href="#workflow" className="hover:text-white">How it works</a>
+          <a href="#controls" className="hover:text-white">Controls</a>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => setShowLogin(true)} className="hidden px-4 py-2 text-sm text-white/70 hover:text-white sm:block">Sign in</button>
-          <Button onClick={onOpenDemo} className="bg-[#d8ff5f] text-[#07110f] shadow-none hover:bg-[#e5ff93] dark:bg-[#d8ff5f] dark:text-[#07110f]">Process demo data <Play className="h-4 w-4" /></Button>
-          <Menu className="h-5 w-5 text-white/60 md:hidden" />
+          <button onClick={() => setMode("signin")} className={`rounded-lg px-3 py-2 text-sm text-white/75 hover:text-white ${focusRing}`}>Sign in</button>
+          <Button variant="accent" onClick={() => setMode("signup")} className="hidden sm:inline-flex">Create workspace</Button>
         </div>
       </nav>
 
-      <section id="top" className="relative mx-auto grid max-w-7xl items-center gap-14 px-6 pb-24 pt-16 lg:grid-cols-[.9fr_1.1fr] lg:px-8 lg:pb-32 lg:pt-24">
+      <section id="top" className="relative mx-auto grid max-w-7xl items-center gap-14 px-5 pb-20 pt-10 lg:grid-cols-[.95fr_1.05fr] lg:px-8 lg:pb-28 lg:pt-20">
         <div className="absolute -left-48 top-0 h-[500px] w-[500px] rounded-full bg-emerald-500/10 blur-[120px]" />
         <div className="relative z-10">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#d8ff5f]/20 bg-[#d8ff5f]/10 px-3 py-1.5 text-xs font-semibold text-[#d8ff5f]"><Sparkles className="h-3.5 w-3.5" /> Built for modern finance teams</div>
-          <h1 className="mt-7 text-5xl font-semibold leading-[1.02] tracking-[-0.05em] sm:text-6xl lg:text-[74px]">Every freight bill.<br /><span className="text-[#d8ff5f]">Under control.</span></h1>
-          <p className="mt-6 max-w-xl text-lg leading-8 text-white/58">Audit carrier invoices against contracts, shipment evidence and bills of lading in minutes. Your team reviews only the exceptions that need judgment.</p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <Button onClick={onOpenDemo} className="h-12 bg-[#d8ff5f] px-6 text-[#07110f] shadow-[0_16px_50px_rgba(216,255,95,.12)] hover:bg-[#e5ff93] dark:bg-[#d8ff5f] dark:text-[#07110f]">Process demo data <Play className="h-4 w-4" /></Button>
-            <button onClick={() => setShowLogin(true)} className="inline-flex h-12 items-center rounded-lg border border-white/15 px-6 text-sm font-medium text-white/80 transition hover:bg-white/10">Open live workspace</button>
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#d8ff5f]/20 bg-[#d8ff5f]/10 px-3 py-1.5 text-xs font-semibold text-[#d8ff5f]">
+            <Sparkles className="h-3.5 w-3.5" /> Freight audit for Indian shippers
           </div>
-          <div className="mt-9 flex flex-wrap gap-x-6 gap-y-3">
-            {proof.map((item) => <span key={item} className="flex items-center gap-2 text-xs text-white/45"><Check className="h-3.5 w-3.5 text-emerald-400" /> {item}</span>)}
+          <h1 className="mt-6 text-4xl font-semibold leading-[1.04] tracking-[-0.045em] sm:text-6xl lg:text-[68px]">
+            Pay every carrier<br /><span className="text-[#d8ff5f]">exactly what you owe.</span>
+          </h1>
+          <p className="mt-6 max-w-xl text-lg leading-8 text-white/60">
+            Audit carrier invoices against contracts, shipments and signed bills of lading. Clean bills clear on their own; your team handles only the exceptions and disputes.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <Button variant="accent" size="lg" onClick={() => setMode("signup")} icon={<UserPlus className="h-4 w-4" />}>Create a workspace</Button>
+            <button onClick={openDemo} className={`inline-flex h-12 items-center gap-2 rounded-xl border border-white/15 px-6 text-sm font-medium text-white/85 transition hover:bg-white/10 ${focusRing}`}>
+              <Play className="h-4 w-4" /> Try the interactive demo
+            </button>
+          </div>
+          <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3">
+            {proof.map((item) => <span key={item} className="flex items-center gap-2 text-xs text-white/50"><Check className="h-3.5 w-3.5 text-emerald-400" /> {item}</span>)}
           </div>
         </div>
 
-        <div className="relative">
-          <div className="absolute -inset-16 rounded-full bg-[#d8ff5f]/[0.05] blur-3xl" />
-          <div className="relative overflow-hidden rounded-[28px] border border-white/10 bg-[#0d1b18] p-3 shadow-[0_40px_120px_rgba(0,0,0,.45)]">
-            <div className="rounded-[22px] border border-white/[0.08] bg-[#f7f9f8] p-5 text-slate-900">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-4">
-                <div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-700">Live control tower</p><h2 className="mt-1 text-lg font-semibold">Operations overview</h2></div>
-                <div className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-[10px] font-semibold text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Agent online</div>
-              </div>
-              <div className="mt-4 grid grid-cols-3 gap-3">
-                {[['Bills audited','1,284','+18%'],['Value protected','₹14.8L','this month'],['Auto-cleared','82.4%','high confidence']].map(([label,value,note]) => <div key={label} className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-[9px] uppercase tracking-wide text-slate-400">{label}</p><p className="mt-2 text-xl font-semibold">{value}</p><p className="mt-1 text-[9px] text-emerald-600">{note}</p></div>)}
-              </div>
-              <div className="mt-4 grid gap-3 sm:grid-cols-[1.35fr_.65fr]">
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between"><div><p className="text-xs font-semibold">Audit throughput</p><p className="text-[9px] text-slate-400">Last 7 days</p></div><BarChart3 className="h-4 w-4 text-emerald-700" /></div>
-                  <div className="mt-6 flex h-28 items-end gap-2">{[42,68,54,80,64,91,76,96,82,100].map((height, index) => <div key={index} className={`flex-1 rounded-t ${index === 9 ? 'bg-[#173b33]' : 'bg-emerald-100'}`} style={{height: `${height}%`}} />)}</div>
-                </div>
-                <div className="rounded-xl bg-[#102e27] p-4 text-white"><p className="text-[9px] uppercase tracking-wide text-white/45">Agent impact</p><p className="mt-3 text-3xl font-semibold text-[#d8ff5f]">8.2h</p><p className="text-[10px] text-white/50">saved per 100 bills</p><div className="mt-6 space-y-2 text-[9px]"><div className="flex justify-between"><span className="text-white/50">Rule checks</span><span>100%</span></div><div className="h-1.5 rounded-full bg-white/10"><div className="h-full w-full rounded-full bg-[#d8ff5f]" /></div><div className="flex justify-between"><span className="text-white/50">Evidence linked</span><span>94%</span></div><div className="h-1.5 rounded-full bg-white/10"><div className="h-full w-[94%] rounded-full bg-emerald-400" /></div></div></div>
-              </div>
-              <div className="mt-3 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 p-3"><div className="flex items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-100 text-amber-700"><FileSearch className="h-4 w-4" /></span><div><p className="text-xs font-semibold">3 exceptions need review</p><p className="text-[9px] text-slate-500">Rate variance and missing BOL evidence</p></div></div><span className="rounded-lg bg-white px-3 py-1.5 text-[9px] font-semibold shadow-sm">Review queue</span></div>
-            </div>
-          </div>
-          <div className="absolute -bottom-5 -left-7 hidden items-center gap-3 rounded-2xl border border-white/10 bg-[#12221e] p-3 shadow-2xl sm:flex"><span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-400/15 text-emerald-300"><CheckCircle2 className="h-5 w-5" /></span><div><p className="text-xs font-semibold">Invoice auto-approved</p><p className="text-[10px] text-white/40">99% confidence · just now</p></div></div>
-        </div>
+        <ProductPreview />
       </section>
 
-      <section id="platform" className="bg-[#f4f7f6] px-6 py-24 text-slate-950 lg:px-8">
+      <section id="platform" className="bg-[#f4f7f6] px-5 py-20 text-slate-950 lg:px-8">
         <div className="mx-auto max-w-7xl">
-          <div className="max-w-2xl"><p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-700">One operating layer</p><h2 className="mt-4 text-4xl font-semibold tracking-[-0.04em] md:text-5xl">From invoice intake to accountable decision.</h2><p className="mt-4 text-slate-500">Purpose-built workflows give finance operators speed without giving up evidence, control or human judgment.</p></div>
+          <div className="max-w-2xl">
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-700">One operating layer</p>
+            <h2 className="mt-4 text-3xl font-semibold tracking-[-0.035em] md:text-5xl">From invoice intake to an accountable payment decision.</h2>
+          </div>
           <div className="mt-12 grid gap-5 md:grid-cols-3">
-            {[{icon:Zap,title:'Continuous validation',text:'Check totals, rates, weights, duplicate invoices and contract dates with deterministic rules.'},{icon:FileSearch,title:'Evidence graph',text:'Connect every decision to its carrier, contract, shipment and bill of lading context.'},{icon:ShieldCheck,title:'Controlled AI',text:'Use model reasoning only for ambiguity. Exact finance checks remain reproducible Python rules.'}].map(({icon:Icon,title,text}, index) => <article key={title} className={`rounded-3xl border p-7 ${index === 1 ? 'border-[#173b33] bg-[#173b33] text-white' : 'border-slate-200 bg-white'}`}><span className={`grid h-11 w-11 place-items-center rounded-xl ${index === 1 ? 'bg-[#d8ff5f] text-[#07110f]' : 'bg-emerald-50 text-emerald-800'}`}><Icon className="h-5 w-5" /></span><h3 className="mt-8 text-xl font-semibold">{title}</h3><p className={`mt-3 text-sm leading-6 ${index === 1 ? 'text-white/55' : 'text-slate-500'}`}>{text}</p></article>)}
+            {[
+              { icon: Zap, title: "Exact financial checks", text: "Rates, minimum charges, fuel surcharge revisions, GST slabs, totals, duplicates and weight against delivered BOLs." },
+              { icon: FileSearch, title: "Evidence on every bill", text: "Each decision links the contract rate row, shipment, BOLs and earlier bills that justify it." },
+              { icon: ShieldCheck, title: "Bounded AI", text: "AI only resolves carrier names and genuinely ambiguous contracts. Money checks stay deterministic and reproducible." },
+            ].map(({ icon: Icon, title, text }, index) => (
+              <article key={title} className={`rounded-3xl border p-7 ${index === 1 ? "border-[#173b33] bg-[#173b33] text-white" : "border-slate-200 bg-white"}`}>
+                <span className={`grid h-11 w-11 place-items-center rounded-xl ${index === 1 ? "bg-[#d8ff5f] text-[#07110f]" : "bg-emerald-50 text-emerald-800"}`}><Icon className="h-5 w-5" /></span>
+                <h3 className="mt-7 text-xl font-semibold">{title}</h3>
+                <p className={`mt-3 text-sm leading-6 ${index === 1 ? "text-white/60" : "text-slate-500"}`}>{text}</p>
+              </article>
+            ))}
           </div>
         </div>
       </section>
 
-      <section id="workflow" className="bg-white px-6 py-24 text-slate-950 lg:px-8"><div className="mx-auto max-w-7xl"><div className="grid gap-12 lg:grid-cols-[.7fr_1.3fr]"><div><p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-700">Workflow</p><h2 className="mt-4 text-4xl font-semibold tracking-[-0.04em]">A calm queue, even on busy days.</h2><p className="mt-4 leading-7 text-slate-500">The worker fleet handles volume in the background. Reviewers enter only when confidence or policy demands it.</p></div><div className="grid gap-3">{[['01','Ingest','API validates, de-duplicates and queues the bill.'],['02','Investigate','The agent joins contract, shipment and delivery evidence.'],['03','Decide','Exact rules score the bill; AI resolves bounded ambiguity.'],['04','Review','Exceptions pause durably until an authorized human responds.']].map(([number,title,text]) => <div key={number} className="grid grid-cols-[52px_1fr] gap-4 rounded-2xl border border-slate-200 p-5"><span className="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-xs font-bold text-emerald-800">{number}</span><div><h3 className="font-semibold">{title}</h3><p className="mt-1 text-sm text-slate-500">{text}</p></div></div>)}</div></div></div></section>
+      <section id="workflow" className="bg-white px-5 py-20 text-slate-950 lg:px-8">
+        <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[.7fr_1.3fr]">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.22em] text-emerald-700">Workflow</p>
+            <h2 className="mt-4 text-3xl font-semibold tracking-[-0.035em] md:text-4xl">A calm queue, even at month end.</h2>
+            <p className="mt-4 leading-7 text-slate-500">Load your carriers, contracts and shipments once. Every invoice after that is audited in the background.</p>
+          </div>
+          <div className="grid gap-3">
+            {[
+              ["01", "Set up master data", "Carriers, contracts with rate cards, shipments and BOLs."],
+              ["02", "Ingest invoices", "Enter one bill or import a CSV/JSON batch from your ERP."],
+              ["03", "Audit automatically", "Clean bills are approved; exceptions pause for a reviewer."],
+              ["04", "Resolve and pay", "Dispute overcharges, record credit notes and export approved bills."],
+            ].map(([number, title, text]) => (
+              <div key={number} className="grid grid-cols-[52px_1fr] gap-4 rounded-2xl border border-slate-200 p-5">
+                <span className="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-xs font-bold text-emerald-800">{number}</span>
+                <div><h3 className="font-semibold">{title}</h3><p className="mt-1 text-sm text-slate-500">{text}</p></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
 
-      <section id="security" className="border-t border-white/10 px-6 py-20 lg:px-8"><div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-8 md:flex-row md:items-center"><div><p className="text-sm font-semibold text-[#d8ff5f]">Ready to inspect the workflow?</p><h2 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight">Process a synthetic bill from API input through graph evidence to final output—entirely in your browser.</h2></div><Button onClick={onOpenDemo} className="h-12 bg-white px-6 text-[#07110f] shadow-none hover:bg-white/90 dark:bg-white dark:text-[#07110f]">Process demo data <Play className="h-4 w-4" /></Button></div></section>
+      <section id="controls" className="border-t border-white/10 px-5 py-16 lg:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-8 md:flex-row md:items-center">
+          <div>
+            <p className="text-sm font-semibold text-[#d8ff5f]">See it before you sign up</p>
+            <h2 className="mt-3 max-w-2xl text-2xl font-semibold tracking-tight md:text-3xl">Walk a batch of synthetic bills through validation, evidence and decision — entirely in your browser.</h2>
+          </div>
+          <Button size="lg" onClick={openDemo} className="bg-white text-[#07110f] hover:bg-white/90 dark:bg-white dark:text-[#07110f]" icon={<Play className="h-4 w-4" />}>Open interactive demo</Button>
+        </div>
+      </section>
 
-      <footer className="border-t border-white/10 px-6 py-8 text-xs text-white/35 lg:px-8"><div className="mx-auto flex max-w-7xl flex-col justify-between gap-3 sm:flex-row"><span>© 2026 FreightFlow AI</span><span>Auditable automation for freight finance</span></div></footer>
+      <footer className="border-t border-white/10 px-5 py-8 text-xs text-white/40 lg:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-3 sm:flex-row"><span>© 2026 FreightFlow AI</span><span>Auditable automation for freight finance</span></div>
+      </footer>
 
-      {showLogin ? <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm" onMouseDown={() => setShowLogin(false)}><aside className="h-full w-full max-w-md overflow-y-auto bg-white p-7 text-slate-950 shadow-2xl" onMouseDown={(event) => event.stopPropagation()}><div className="flex items-center justify-between"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#173b33] text-[#d8ff5f]"><Truck className="h-5 w-5" /></span><strong>FreightFlow</strong></div><button onClick={() => setShowLogin(false)} className="grid h-9 w-9 place-items-center rounded-lg bg-slate-100"><X className="h-4 w-4" /></button></div><div className="mt-16"><p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-700">Welcome back</p><h2 className="mt-3 text-3xl font-semibold tracking-tight">Enter your control tower</h2><p className="mt-3 text-sm leading-6 text-slate-500">Use the bootstrap workspace credentials for the local product environment.</p></div><form className="mt-9 grid gap-5" onSubmit={submit}><Input label="Workspace tenant" value={tenantId} onChange={(event) => setTenantId(event.target.value)} /><Input label="Username" value={username} onChange={(event) => setUsername(event.target.value)} /><Input label="Password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} /><Button className="mt-2 h-12 bg-[#173b33] hover:bg-[#245447] dark:bg-[#173b33] dark:text-white" icon={<KeyRound className="h-4 w-4" />} type="submit">Sign in securely</Button></form><div className="mt-8 rounded-2xl bg-slate-50 p-4 text-xs leading-5 text-slate-500"><strong className="block text-slate-800">Local demo access</strong>Tenant <code>default</code> · username <code>admin</code> · password <code>admin</code></div><div className="mt-8 grid grid-cols-3 gap-2 text-center text-[10px] text-slate-400"><div><CircleDollarSign className="mx-auto mb-2 h-4 w-4 text-emerald-700" />Finance-grade</div><div><ShieldCheck className="mx-auto mb-2 h-4 w-4 text-emerald-700" />Auditable</div><div><Zap className="mx-auto mb-2 h-4 w-4 text-emerald-700" />Real-time</div></div></aside></div> : null}
-    </main>
+      <Drawer open={mode === "signin"} onClose={close} width="md" eyebrow="Welcome back" title="Sign in to your workspace" description="Use your workspace ID and the account your admin created for you.">
+        <SignInForm onSwitch={() => setMode("signup")} />
+      </Drawer>
+      <Drawer open={mode === "signup"} onClose={close} width="md" eyebrow="New workspace" title="Create your FreightFlow workspace" description="You become the workspace admin and can invite your team afterwards.">
+        <SignUpForm onSwitch={() => setMode("signin")} />
+      </Drawer>
+    </div>
+  );
+}
+
+function FormError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">{message}</p>;
+}
+
+function SignInForm({ onSwitch }: { onSwitch: () => void }) {
+  const { signIn, notice, clearNotice } = useAuth();
+  const [tenantId, setTenantId] = useState(() => localStorage.getItem("freightflow-last-tenant") ?? "default");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await signIn(tenantId, username, password);
+      localStorage.setItem("freightflow-last-tenant", tenantId.trim());
+      window.location.hash = "#/overview";
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign-in failed.");
+      setPassword("");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="grid gap-6">
+      {notice ? (
+        <p className="flex items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
+          {notice}
+          <button onClick={clearNotice} className="text-xs underline">Dismiss</button>
+        </p>
+      ) : null}
+      <form className="grid gap-4" onSubmit={submit}>
+        <Input label="Workspace ID" required autoComplete="organization" value={tenantId} onChange={(event) => setTenantId(event.target.value)} />
+        <Input label="Username" required autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
+        <Input label="Password" required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+        <FormError message={error} />
+        <Button type="submit" size="lg" loading={busy} icon={<KeyRound className="h-4 w-4" />}>Sign in</Button>
+      </form>
+      <p className="text-sm text-slate-500 dark:text-zinc-400">
+        New to FreightFlow? <button onClick={onSwitch} className="font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">Create a workspace</button>
+      </p>
+      {SHOW_DEV_ACCOUNTS ? (
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">
+          <p className="font-semibold text-slate-800 dark:text-white">Local development accounts</p>
+          <div className="mt-3 grid gap-1.5">
+            {localAccounts.map((account) => (
+              <button
+                key={account.tenant}
+                type="button"
+                onClick={() => {
+                  setTenantId(account.tenant);
+                  setUsername(account.user);
+                  setPassword(account.password);
+                }}
+                className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:hover:bg-white/10"
+              >
+                <span><code>{account.tenant}</code> · <code>{account.user}</code> / <code>{account.password}</code></span>
+                <span className="text-slate-400">{account.note}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SignUpForm({ onSwitch }: { onSwitch: () => void }) {
+  const { signUp } = useAuth();
+  const [form, setForm] = useState({ workspace_id: "", company_name: "", display_name: "", email: "", username: "", password: "", confirm: "" });
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+
+  const workspaceError = form.workspace_id && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(form.workspace_id) ? "Letters, numbers, - and _ only (start with a letter or number)." : null;
+  const passwordError = form.password && form.password.length < 8 ? "Use at least 8 characters." : null;
+  const confirmError = form.confirm && form.confirm !== form.password ? "Passwords do not match." : null;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (workspaceError || passwordError || confirmError) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { confirm: _confirm, ...payload } = form;
+      await signUp({ ...payload, workspace_id: payload.workspace_id.trim().toLowerCase() });
+      localStorage.setItem("freightflow-last-tenant", payload.workspace_id.trim().toLowerCase());
+      window.location.hash = "#/overview";
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the workspace.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="grid gap-4" onSubmit={submit}>
+      <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-900 dark:bg-emerald-400/10 dark:text-emerald-100">
+        <Building2 className="h-5 w-5 shrink-0" /> Your company profile and admin account are created together.
+      </div>
+      <Input label="Company name" required value={form.company_name} onChange={(event) => update("company_name", event.target.value)} placeholder="Acme Industries Pvt Ltd" />
+      <Input label="Workspace ID" required value={form.workspace_id} onChange={(event) => update("workspace_id", event.target.value)} error={workspaceError} hint="Used when signing in, e.g. acme-india." placeholder="acme-india" />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Your name" required value={form.display_name} onChange={(event) => update("display_name", event.target.value)} />
+        <Input label="Work email" required type="email" value={form.email} onChange={(event) => update("email", event.target.value)} />
+      </div>
+      <Input label="Username" required autoComplete="username" value={form.username} onChange={(event) => update("username", event.target.value)} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input label="Password" required type="password" autoComplete="new-password" value={form.password} onChange={(event) => update("password", event.target.value)} error={passwordError} />
+        <Input label="Confirm password" required type="password" autoComplete="new-password" value={form.confirm} onChange={(event) => update("confirm", event.target.value)} error={confirmError} />
+      </div>
+      <FormError message={error} />
+      <Button type="submit" size="lg" loading={busy} icon={<ArrowRight className="h-4 w-4" />}>Create workspace</Button>
+      <p className="text-sm text-slate-500 dark:text-zinc-400">
+        Already have an account? <button type="button" onClick={onSwitch} className="font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">Sign in</button>
+      </p>
+    </form>
+  );
+}
+
+function ProductPreview() {
+  return (
+    <div className="relative" aria-hidden>
+      <div className="absolute -inset-16 rounded-full bg-[#d8ff5f]/[0.05] blur-3xl" />
+      <div className="relative overflow-hidden rounded-[28px] border border-white/10 bg-[#0d1b18] p-3 shadow-[0_40px_120px_rgba(0,0,0,.45)]">
+        <div className="rounded-[22px] bg-[#f7f9f8] p-5 text-slate-900">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+            <div><p className="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-700">Overview</p><h2 className="mt-1 text-lg font-semibold">This month</h2></div>
+            <div className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-[10px] font-semibold text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Auditing</div>
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-3">
+            {[["Billed", "₹76.3L", "370 invoices"], ["Held for review", "₹4.1L", "38 exceptions"], ["Recovered", "₹1.9L", "credit notes"]].map(([label, value, note]) => (
+              <div key={label} className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-[9px] uppercase tracking-wide text-slate-400">{label}</p><p className="mt-2 text-lg font-semibold sm:text-xl">{value}</p><p className="mt-1 text-[9px] text-emerald-600">{note}</p></div>
+            ))}
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-[1.35fr_.65fr]">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between"><p className="text-xs font-semibold">Daily intake</p><BarChart3 className="h-4 w-4 text-emerald-700" /></div>
+              <div className="mt-5 flex h-24 items-end gap-1.5">{[42, 68, 54, 80, 64, 91, 76, 96, 82, 100, 70, 88].map((height, index) => <div key={index} className={`flex-1 rounded-t ${index === 11 ? "bg-[#173b33]" : "bg-emerald-100"}`} style={{ height: `${height}%` }} />)}</div>
+            </div>
+            <div className="rounded-xl bg-[#102e27] p-4 text-white"><p className="text-[9px] uppercase tracking-wide text-white/45">Auto-approved</p><p className="mt-3 text-3xl font-semibold text-[#d8ff5f]">91%</p><p className="text-[10px] text-white/50">of clean invoices</p></div>
+          </div>
+          <div className="mt-3 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <div className="flex items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-100 text-amber-700"><FileSearch className="h-4 w-4" /></span><div><p className="text-xs font-semibold">GST charged at 18% on a 12% contract</p><p className="text-[9px] text-slate-500">KRW/25-26/00412 · ₹2,184 over</p></div></div>
+            <span className="rounded-lg bg-white px-3 py-1.5 text-[9px] font-semibold shadow-sm">Review</span>
+          </div>
+        </div>
+      </div>
+      <div className="absolute -bottom-5 -left-6 hidden items-center gap-3 rounded-2xl border border-white/10 bg-[#12221e] p-3 shadow-2xl sm:flex">
+        <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-400/15 text-emerald-300"><CheckCircle2 className="h-5 w-5" /></span>
+        <div><p className="text-xs font-semibold">Invoice approved</p><p className="text-[10px] text-white/40">Matched contract and BOL</p></div>
+      </div>
+    </div>
   );
 }

@@ -195,6 +195,18 @@ async def persist_result(
     explanation = state.get("explanation", "")
     audit_events = state.get("audit", [])
 
+    if interrupted and not explanation:
+        # The agent writes its explanation after the review step; say now why it paused.
+        issues = [
+            f.get("message") for f in findings
+            if isinstance(f, dict) and f.get("severity") in ("error", "warn") and f.get("message")
+        ]
+        explanation = (
+            "Paused for review: " + "; ".join(issues[:3]) + ("." if not issues[-1].endswith(".") else "")
+            if issues
+            else f"Paused for review: confidence {confidence:.0%} is below the automatic approval threshold."
+        )
+
     fb.confidence_score = confidence
     fb.decision = decision
     fb.decision_reason = explanation

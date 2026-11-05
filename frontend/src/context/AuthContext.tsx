@@ -1,42 +1,108 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import type { UserSession } from "../types";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, configureApi } from "../lib/api";
+import { can, type Permission } from "../lib/permissions";
+import type { AuthResponse, Session } from "../types";
+
+const STORAGE_KEY = "freightflow-session";
 
 type AuthContextValue = {
-  session: UserSession | null;
-  login: (session: UserSession) => void;
-  logout: () => void;
+  session: Session | null;
+  /** Message shown on the sign-in screen after an expired or revoked session. */
+  notice: string | null;
+  signIn: (tenantId: string, username: string, password: string) => Promise<void>;
+  signUp: (input: { workspace_id: string; company_name: string; display_name: string; email: string; username: string; password: string }) => Promise<void>;
+  signOut: () => Promise<void>;
+  can: (permission: Permission) => boolean;
+  clearNotice: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function storedSession(): UserSession | null {
-  const raw = sessionStorage.getItem("freight-session");
-  if (!raw) {
-    return null;
-  }
+function readStored(): Session | null {
+  const raw = sessionStorage.getItem(STORAGE_KEY);
+  if (!raw) return null;
   try {
-    return JSON.parse(raw) as UserSession;
+    const parsed = JSON.parse(raw) as Session;
+    if (!parsed.token || !parsed.user || !parsed.tenantId) return null;
+    if (parsed.expiresAt && new Date(parsed.expiresAt).getTime() < Date.now()) return null;
+    return parsed;
   } catch {
     return null;
   }
 }
 
+function toSession(response: AuthResponse, tenantId: string): Session {
+  return {
+    token: response.token,
+    expiresAt: response.expires_at,
+    tenantId: response.user.tenant_id || tenantId,
+    user: response.user,
+  };
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<UserSession | null>(storedSession);
+  // The API client is configured synchronously whenever the session changes:
+  // child effects run before this provider's effects, so configuring it in an
+  // effect would let the first page requests go out without the new token.
+  const unauthorized = useRef<() => void>(() => undefined);
+  const [session, setSession] = useState<Session | null>(() => {
+    const stored = readStored();
+    configureApi(stored, () => unauthorized.current());
+    return stored;
+  });
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const persist = useCallback((next: Session | null) => {
+    if (next) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    else sessionStorage.removeItem(STORAGE_KEY);
+    configureApi(next, () => unauthorized.current());
+    setSession(next);
+  }, []);
+
+  unauthorized.current = () => {
+    persist(null);
+    setNotice("Your session expired or was revoked. Please sign in again.");
+  };
+
+  // Expire proactively when the token lifetime ends while the tab is open.
+  useEffect(() => {
+    if (!session?.expiresAt) return undefined;
+    const remaining = new Date(session.expiresAt).getTime() - Date.now();
+    if (remaining <= 0) return undefined;
+    const handle = window.setTimeout(() => {
+      persist(null);
+      setNotice("Your session expired. Please sign in again.");
+    }, Math.min(remaining, 2_147_000_000));
+    return () => window.clearTimeout(handle);
+  }, [session?.expiresAt, persist]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       session,
-      login: (nextSession) => {
-        sessionStorage.setItem("freight-session", JSON.stringify(nextSession));
-        setSession(nextSession);
+      notice,
+      signIn: async (tenantId, username, password) => {
+        const response = await api.login(tenantId.trim(), username.trim(), password);
+        setNotice(null);
+        persist(toSession(response, tenantId.trim()));
       },
-      logout: () => {
-        sessionStorage.removeItem("freight-session");
-        setSession(null);
+      signUp: async (input) => {
+        const response = await api.signup(input);
+        setNotice(null);
+        persist(toSession(response, input.workspace_id));
       },
+      signOut: async () => {
+        try {
+          await api.logout();
+        } catch {
+          // The local session is cleared regardless; the token expires server-side.
+        }
+        persist(null);
+        window.location.hash = "";
+      },
+      can: (permission) => can(session?.user.role, permission),
+      clearNotice: () => setNotice(null),
     }),
-    [session],
+    [session, notice, persist],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -44,8 +110,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used inside AuthProvider");
-  }
+  if (!context) throw new Error("useAuth must be used inside AuthProvider");
   return context;
 }

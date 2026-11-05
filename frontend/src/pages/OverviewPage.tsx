@@ -1,50 +1,240 @@
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleDollarSign, DatabaseZap, FilePlus2, FileText, RefreshCw, Sparkles, TrendingUp } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { Page } from "../App";
-import { TruckLoader } from "../components/common/TruckLoader";
-import { BillTable } from "../components/dashboard/BillTable";
-import { BreakdownList } from "../components/dashboard/BreakdownList";
-import { StatCard } from "../components/dashboard/StatCard";
-import { Button } from "../components/ui/Button";
-import { Card, CardBody } from "../components/ui/Card";
+import { ArrowRight, BadgeIndianRupee, Building2, CheckCircle2, Circle, ClipboardCheck, FileInput, Handshake, PiggyBank, RefreshCw, ShieldAlert, Timer, Truck, Boxes, Wallet } from "lucide-react";
+import { useMemo } from "react";
+import { Badge } from "../components/ui/Badge";
+import { Button, LinkButton } from "../components/ui/Button";
+import { Card, CardBody, CardHeader } from "../components/ui/Card";
+import { DataTable, type Column } from "../components/ui/DataTable";
+import { KpiCard } from "../components/ui/KpiCard";
+import { PageHeader } from "../components/ui/PageHeader";
+import { ErrorState, LoadingBlock } from "../components/ui/States";
+import { StatusBadge } from "../components/ui/StatusBadge";
 import { useAuth } from "../context/AuthContext";
-import { useToast } from "../context/ToastContext";
+import { IssueSummary } from "../features/bills/Findings";
 import { api } from "../lib/api";
-import { formatCurrency, formatPercent } from "../lib/format";
-import type { FreightBill, Metrics } from "../types";
+import { formatCompactCurrency, formatCurrency, formatDate, formatHours, formatPercent, humanize } from "../lib/format";
+import { href } from "../lib/router";
+import { useAsync, usePolling } from "../lib/useAsync";
+import type { BillSummary, Metrics } from "../types";
 
-export function OverviewPage({ onNavigate }: { onNavigate: (page: Page) => void }) {
-  const { session } = useAuth();
-  const { showToast } = useToast();
-  const [metrics, setMetrics] = useState<Metrics | null>(null);
-  const [bills, setBills] = useState<FreightBill[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState("Synchronizing operations...");
+type OverviewData = {
+  metrics: Metrics;
+  recent: BillSummary[];
+  setup: { company: boolean; carriers: number; contracts: number; shipments: number };
+};
 
-  async function refresh() {
-    if (!session) return;
-    setLoading(true);
-    const [nextMetrics, nextBills] = await Promise.all([api.metrics(session), api.bills(session, 12)]);
-    setMetrics(nextMetrics);
-    setBills(nextBills);
-    setStatus(`Synced ${new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}`);
-    setLoading(false);
-  }
+async function loadOverview(): Promise<OverviewData> {
+  const [metrics, recent, company, carriers, contracts, shipments] = await Promise.all([
+    api.metrics(),
+    api.bills({ limit: 8, sort: "-created_at" }),
+    api.company().catch(() => null),
+    api.carriers({ limit: 1 }).catch(() => ({ total: 0 })),
+    api.contracts({ limit: 1 }).catch(() => ({ total: 0 })),
+    api.shipments({ limit: 1 }).catch(() => ({ total: 0 })),
+  ]);
+  return {
+    metrics,
+    recent: recent.items,
+    setup: { company: Boolean(company), carriers: carriers.total, contracts: contracts.total, shipments: shipments.total },
+  };
+}
 
-  useEffect(() => { refresh().catch((error) => {setStatus(error instanceof Error ? error.message : "Could not load dashboard"); showToast("Could not load dashboard data.", "error"); setLoading(false);}); }, [session?.tenantId]);
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
 
-  if (loading && !metrics) return <TruckLoader />;
+export function OverviewPage() {
+  const { session, can } = useAuth();
+  const { data, error, loading, reload } = useAsync(loadOverview, [session?.tenantId]);
+  const busy = Boolean(data && ((data.metrics.by_status.pending ?? 0) + (data.metrics.by_status.processing ?? 0) > 0));
+  usePolling(() => void reload(), 5000, busy);
 
-  const byStatus = metrics?.by_status ?? {};
-  const exposure = bills.reduce((sum, bill) => sum + bill.total_amount, 0);
-  const completed = (byStatus.approved ?? 0) + (byStatus.disputed ?? 0) + (byStatus.rejected ?? 0);
-  const completionRate = metrics?.total_bills ? completed / metrics.total_bills : 0;
+  if (error && !data) return <Card><ErrorState message={error} onRetry={reload} /></Card>;
+  if (!data) return <Card><LoadingBlock rows={8} /></Card>;
 
-  return <div className="grid gap-6">
-    <section className="relative overflow-hidden rounded-[28px] bg-[#102e27] p-6 text-white shadow-[0_24px_70px_rgba(16,46,39,.18)] md:p-8"><div className="absolute right-0 top-0 h-64 w-64 translate-x-1/4 -translate-y-1/3 rounded-full bg-[#d8ff5f]/10 blur-3xl" /><div className="relative flex flex-col justify-between gap-7 lg:flex-row lg:items-end"><div><div className="flex items-center gap-2 text-xs font-semibold text-[#d8ff5f]"><Sparkles className="h-4 w-4" /> Friday operating brief</div><h1 className="mt-4 text-3xl font-semibold tracking-[-0.04em] md:text-4xl">Good evening, {session?.username}.</h1><p className="mt-3 max-w-2xl text-sm leading-6 text-white/50">Your freight audit operation is live. {byStatus.awaiting_review ?? 0} bills need human attention and {byStatus.processing ?? 0} are being investigated by workers.</p><p className="mt-4 flex items-center gap-2 text-xs text-white/35"><span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse-soft" /> {status}</p></div><div className="flex flex-wrap gap-2"><Button onClick={() => onNavigate("bills")} className="bg-[#d8ff5f] text-[#07110f] shadow-none hover:bg-[#e5ff93] dark:bg-[#d8ff5f] dark:text-[#07110f]" icon={<FilePlus2 className="h-4 w-4" />}>Add freight bill</Button><Button onClick={refresh} className="border border-white/15 bg-white/10 text-white shadow-none hover:bg-white/15 dark:bg-white/10 dark:text-white" icon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />}>Refresh</Button></div></div></section>
+  const { metrics, recent, setup } = data;
+  const s = metrics.by_status;
+  const inFlight = (s.pending ?? 0) + (s.processing ?? 0);
+  const name = session?.user.display_name || session?.user.username;
+  const setupDone = setup.company && setup.carriers > 0 && setup.contracts > 0 && setup.shipments > 0 && metrics.total_bills > 0;
 
-    <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4"><StatCard label="Bills in workspace" value={metrics?.total_bills ?? 0} detail={`${Math.round(completionRate * 100)}% workflow completion`} icon={<FileText className="h-5 w-5" />} /><StatCard label="Reviewed exposure" value={formatCurrency(exposure)} detail="Recent 12 bills" icon={<CircleDollarSign className="h-5 w-5" />} /><StatCard label="Awaiting review" value={byStatus.awaiting_review ?? 0} detail="Human decisions required" icon={<AlertTriangle className="h-5 w-5" />} /><StatCard label="Average confidence" value={formatPercent(metrics?.avg_confidence_score)} detail="Current agent signal" icon={<TrendingUp className="h-5 w-5" />} /></section>
+  return (
+    <>
+      <PageHeader
+        eyebrow={new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" })}
+        title={`${greeting()}, ${name}`}
+        description={
+          inFlight
+            ? `${inFlight} invoice${inFlight === 1 ? " is" : "s are"} being audited right now. This page refreshes automatically.`
+            : metrics.review_backlog
+              ? `${metrics.review_backlog} invoice${metrics.review_backlog === 1 ? " needs" : "s need"} a reviewer decision.`
+              : "Nothing is waiting on you. New invoices are audited as they arrive."
+        }
+        actions={
+          <>
+            <Button variant="secondary" onClick={reload} icon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`} />}>Refresh</Button>
+            {can("bills:write") ? <LinkButton href={href("intake")} icon={<FileInput className="h-4 w-4" />}>Add invoices</LinkButton> : null}
+          </>
+        }
+      />
 
-    <section className="grid gap-6 xl:grid-cols-[1fr_360px]"><div className="grid gap-6"><BillTable bills={bills} /><Card className="overflow-hidden"><CardBody className="flex flex-col justify-between gap-5 bg-gradient-to-r from-emerald-50 to-white md:flex-row md:items-center dark:from-emerald-400/[0.06] dark:to-transparent"><div className="flex items-center gap-4"><span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-emerald-100 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-300"><CheckCircle2 className="h-6 w-6" /></span><div><h3 className="font-semibold">The audit trail is always on.</h3><p className="mt-1 text-sm text-slate-500">Open any bill to see ingestion, agent findings and reviewer decisions in order.</p></div></div><Button variant="secondary" onClick={() => onNavigate("bills")}>Browse bills <ArrowRight className="h-4 w-4" /></Button></CardBody></Card></div><div className="grid content-start gap-6"><Card className="overflow-hidden border-0 bg-[#102e27] text-white"><CardBody><div className="flex items-center justify-between"><span className="grid h-10 w-10 place-items-center rounded-xl bg-[#d8ff5f] text-[#07110f]"><DatabaseZap className="h-5 w-5" /></span><span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] text-emerald-200">No backend required</span></div><h2 className="mt-6 text-lg font-semibold">Show the complete audit flow.</h2><p className="mt-2 text-sm leading-6 text-white/45">Process a synthetic bill through simulated API, graph, rule, model, and persistence stages in the browser.</p><button onClick={() => onNavigate("demo")} className="mt-5 flex items-center gap-2 text-sm font-semibold text-[#d8ff5f]">Process demo data <ArrowRight className="h-4 w-4" /></button></CardBody></Card><BreakdownList title="Workflow stages" subtitle="Live tenant distribution." values={metrics?.by_status ?? {}} /><BreakdownList title="Decision outcomes" subtitle="Agent and human results." values={metrics?.by_decision ?? {}} /><button onClick={() => onNavigate("reviews")} className="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 p-4 text-left transition hover:border-amber-300 dark:border-amber-400/20 dark:bg-amber-400/[0.06]"><div><p className="text-sm font-semibold text-amber-900 dark:text-amber-100">Open review queue</p><p className="mt-1 text-xs text-amber-700/70 dark:text-amber-200/50">{byStatus.awaiting_review ?? 0} exceptions waiting</p></div><ArrowRight className="h-4 w-4 text-amber-700" /></button></div></section>
-  </div>;
+      {!setupDone ? <SetupChecklist setup={setup} bills={metrics.total_bills} /> : null}
+
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiCard label="Billed by carriers" value={formatCompactCurrency(metrics.billed_value)} detail={`${metrics.total_bills.toLocaleString("en-IN")} invoices`} icon={<Wallet className="h-4 w-4" />} href={href("invoices")} />
+        <KpiCard label="Approved for payment" value={formatCompactCurrency(metrics.approved_value)} detail={`${s.approved ?? 0} invoices · auto-approval ${formatPercent(metrics.auto_approval_rate)}`} icon={<CheckCircle2 className="h-4 w-4" />} tone="good" href={href("approved")} />
+        <KpiCard label="Held for review or dispute" value={formatCompactCurrency(metrics.held_value)} detail={`${metrics.review_backlog} in review · ${s.disputed ?? 0} disputed`} icon={<ShieldAlert className="h-4 w-4" />} tone={metrics.held_value ? "warn" : "default"} href={href("exceptions")} />
+        <KpiCard label="Recovered" value={formatCompactCurrency(metrics.recovered_value)} detail="Rejected, withdrawn and credit-noted amounts" icon={<PiggyBank className="h-4 w-4" />} tone="dark" href={href("disputes")} />
+      </section>
+
+      <section className="grid gap-6 xl:grid-cols-[1fr_360px]">
+        <Card>
+          <CardHeader title="Invoice intake, last 30 days" description="Daily invoices received; amber shows those held for a person." />
+          <CardBody>
+            <DailyChart daily={metrics.daily} />
+          </CardBody>
+        </Card>
+        <div className="grid content-start gap-4">
+          <a href={href("exceptions")} className="group rounded-2xl border border-amber-200 bg-amber-50 p-4 transition hover:border-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-amber-400/20 dark:bg-amber-400/[0.06]">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-100"><ClipboardCheck className="h-4 w-4" /> Exceptions queue</span>
+              <ArrowRight className="h-4 w-4 text-amber-700 transition group-hover:translate-x-0.5 motion-reduce:transform-none" />
+            </div>
+            <p className="mt-3 text-3xl font-semibold tabular-nums text-amber-950 dark:text-amber-50">{metrics.review_backlog + (s.failed ?? 0)}</p>
+            <p className="mt-1 text-xs text-amber-800/80 dark:text-amber-200/70">
+              Oldest waiting {formatHours(metrics.oldest_review_age_hours)}{s.failed ? ` · ${s.failed} failed audits` : ""}
+            </p>
+          </a>
+          <Card>
+            <CardHeader title="Top exception reasons" />
+            <CardBody className="grid gap-3">
+              {metrics.top_exceptions.length ? (
+                metrics.top_exceptions.slice(0, 6).map((item) => {
+                  const max = metrics.top_exceptions[0]?.count || 1;
+                  return (
+                    <div key={item.code}>
+                      <div className="flex justify-between text-xs"><span className="font-medium">{humanize(item.code)}</span><span className="tabular-nums text-slate-500">{item.count}</span></div>
+                      <div className="mt-1.5 h-1.5 rounded-full bg-slate-100 dark:bg-white/10"><div className="h-full rounded-full bg-amber-500" style={{ width: `${(item.count / max) * 100}%` }} /></div>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="text-sm text-slate-500 dark:text-zinc-400">No exceptions recorded yet.</p>
+              )}
+            </CardBody>
+          </Card>
+          <div className="grid grid-cols-2 gap-4">
+            <KpiCard label="Avg. audit time" value={metrics.avg_processing_seconds != null ? `${metrics.avg_processing_seconds.toFixed(1)}s` : "—"} icon={<Timer className="h-4 w-4" />} />
+            <KpiCard label="Avg. confidence" value={formatPercent(metrics.avg_confidence_score)} icon={<BadgeIndianRupee className="h-4 w-4" />} />
+          </div>
+        </div>
+      </section>
+
+      <section className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+        <Card className="overflow-hidden">
+          <CardHeader title="Latest invoices" actions={<a href={href("invoices")} className="text-xs font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">View all</a>} />
+          <RecentTable rows={recent} />
+        </Card>
+        <Card className="overflow-hidden">
+          <CardHeader title="Carriers by billed value" description="Held = invoices in review or dispute." actions={<a href={href("carriers")} className="text-xs font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">Manage</a>} />
+          <DataTable
+            minWidth={360}
+            dense
+            rows={metrics.carriers.slice(0, 8)}
+            getRowId={(row) => row.carrier_id ?? row.carrier_name}
+            columns={[
+              { key: "name", header: "Carrier", render: (row) => <span className="font-medium">{row.carrier_name}</span> },
+              { key: "bills", header: "Bills", align: "right", render: (row) => <span className="tabular-nums">{row.bills}</span> },
+              { key: "value", header: "Billed", align: "right", render: (row) => <span className="tabular-nums">{formatCompactCurrency(row.billed_value)}</span> },
+              { key: "held", header: "Held", align: "right", render: (row) => (row.held ? <Badge tone="warn">{row.held}</Badge> : <span className="text-slate-400">0</span>) },
+            ]}
+            empty={<p className="p-5 text-sm text-slate-500">No carrier activity yet.</p>}
+          />
+        </Card>
+      </section>
+    </>
+  );
+}
+
+function RecentTable({ rows }: { rows: BillSummary[] }) {
+  const columns: Column<BillSummary>[] = [
+    { key: "bill", header: "Invoice", render: (row) => <div><p className="font-semibold">{row.bill_number}</p><p className="text-xs text-slate-500 dark:text-zinc-400">{row.carrier_name}</p></div> },
+    { key: "date", header: "Date", hideOnMobile: true, render: (row) => formatDate(row.bill_date) },
+    { key: "issue", header: "Top finding", hideOnMobile: true, className: "max-w-[200px]", render: (row) => <IssueSummary issues={row.issues} /> },
+    { key: "amount", header: "Amount", align: "right", render: (row) => <span className="font-semibold tabular-nums">{formatCurrency(row.total_amount)}</span> },
+    { key: "status", header: "Status", render: (row) => <StatusBadge status={row.status} /> },
+  ];
+  return <DataTable minWidth={520} dense columns={columns} rows={rows} getRowId={(row) => row.id} rowHref={(row) => href(`invoices/${encodeURIComponent(row.id)}`)} empty={<p className="p-5 text-sm text-slate-500">No invoices yet.</p>} />;
+}
+
+function DailyChart({ daily }: { daily: Metrics["daily"] }) {
+  const days = useMemo(() => {
+    const byDate = new Map(daily.map((item) => [item.date, item]));
+    const result: Array<{ date: string; bills: number; held: number; billed_value: number }> = [];
+    const today = new Date();
+    for (let offset = 29; offset >= 0; offset -= 1) {
+      const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset);
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      const entry = byDate.get(key);
+      result.push({ date: key, bills: entry?.bills ?? 0, held: entry?.held ?? 0, billed_value: entry?.billed_value ?? 0 });
+    }
+    return result;
+  }, [daily]);
+  const max = Math.max(1, ...days.map((day) => day.bills));
+  const total = days.reduce((sum, day) => sum + day.bills, 0);
+  if (!total) return <p className="grid h-48 place-items-center text-sm text-slate-500 dark:text-zinc-400">No invoices received in the last 30 days.</p>;
+  return (
+    <div>
+      <div className="flex h-48 items-end gap-[3px]" role="img" aria-label={`${total} invoices received over the last 30 days`}>
+        {days.map((day) => (
+          <div key={day.date} className="group relative flex h-full flex-1 flex-col justify-end" title={`${formatDate(day.date)}: ${day.bills} invoices, ${day.held} held, ${formatCurrency(day.billed_value)}`}>
+            <div className="flex flex-col justify-end overflow-hidden rounded-t-[3px]" style={{ height: `${(day.bills / max) * 100}%` }}>
+              <div className="bg-amber-400 dark:bg-amber-400/80" style={{ height: `${day.bills ? (day.held / day.bills) * 100 : 0}%` }} />
+              <div className="flex-1 bg-[#173b33] group-hover:bg-emerald-600 dark:bg-[#d8ff5f]/70 dark:group-hover:bg-[#d8ff5f]" />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex justify-between text-[11px] text-slate-400">
+        <span>{formatDate(days[0].date)}</span>
+        <span>Today</span>
+      </div>
+    </div>
+  );
+}
+
+function SetupChecklist({ setup, bills }: { setup: OverviewData["setup"]; bills: number }) {
+  const { can } = useAuth();
+  const steps = [
+    { done: setup.company, label: "Company profile", text: "Legal name, GSTIN and billing email.", link: href("settings"), icon: Building2 },
+    { done: setup.carriers > 0, label: "Add carriers", text: "The transporters who invoice you.", link: href("carriers"), icon: Truck },
+    { done: setup.contracts > 0, label: "Add contracts", text: "Rate cards by lane, fuel and GST terms.", link: href("contracts"), icon: Handshake },
+    { done: setup.shipments > 0, label: "Record shipments", text: "Consignments with their delivered BOL weights.", link: href("shipments"), icon: Boxes },
+    { done: bills > 0, label: "Ingest invoices", text: "Enter one or import a CSV batch.", link: href("intake"), icon: FileInput },
+  ];
+  const done = steps.filter((step) => step.done).length;
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader title="Set up your workspace" description={`${done} of ${steps.length} steps complete. Audits are only as good as the contracts and shipments behind them.`}>
+        <div className="h-2 w-40 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${(done / steps.length) * 100}%` }} /></div>
+      </CardHeader>
+      <div className="grid gap-px bg-slate-200 dark:bg-white/10 sm:grid-cols-2 lg:grid-cols-5">
+        {steps.map((step) => {
+          const Icon = step.icon;
+          return (
+            <a key={step.label} href={step.link} className="flex gap-3 bg-white p-4 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:bg-[#0a1513] dark:hover:bg-white/[0.04]">
+              {step.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : <Circle className="h-5 w-5 shrink-0 text-slate-300" />}
+              <span>
+                <span className="flex items-center gap-1.5 text-sm font-semibold"><Icon className="h-3.5 w-3.5 text-slate-400" />{step.label}</span>
+                <span className="mt-0.5 block text-xs text-slate-500 dark:text-zinc-400">{step.text}</span>
+              </span>
+            </a>
+          );
+        })}
+      </div>
+      {!can("records:write") ? <p className="px-5 py-3 text-xs text-slate-500">Ask a reviewer or admin to complete the remaining steps.</p> : null}
+    </Card>
+  );
 }

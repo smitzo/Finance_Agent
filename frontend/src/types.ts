@@ -1,86 +1,293 @@
-export type AuthMode = "login" | "signup";
+export type Role = "admin" | "reviewer" | "viewer" | "demo_admin";
 
-export type UserSession = {
+export type User = {
+  id: string;
   username: string;
-  password: string;
+  display_name: string;
+  email: string;
+  role: Role;
+  status: string;
+  tenant_id: string;
+  created_at?: string | null;
+};
+
+export type AuthResponse = {
+  token: string;
+  expires_at: string;
+  user: User;
+};
+
+export type Session = {
+  token: string;
+  expiresAt: string;
   tenantId: string;
+  user: User;
 };
 
 export type SessionProfile = {
   username: string;
-  role: string;
+  display_name?: string | null;
+  email?: string | null;
+  role: Role;
   tenant_id: string;
   is_demo: boolean;
 };
 
-export type CompanyDraft = {
-  legalName: string;
-  displayName: string;
-  gstin: string;
-  billingEmail: string;
-  timezone: string;
+export type Page<T> = {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
-export type PartnerDraft = {
-  name: string;
-  registrationNumber: string;
-  gstin: string;
-  contactName: string;
-  contactEmail: string;
-  contactPhone: string;
+export type BillStatus =
+  | "pending"
+  | "processing"
+  | "awaiting_review"
+  | "approved"
+  | "disputed"
+  | "rejected"
+  | "failed";
+
+export type Severity = "ok" | "warn" | "error";
+
+export type Issue = {
+  code: string;
+  severity: Severity | string;
+  message: string;
+  detail?: Record<string, unknown>;
 };
 
-export type FreightBill = {
+export type BillSummary = {
   id: string;
-  tenant_id: string;
-  workflow_type: string;
+  carrier_id: string | null;
   carrier_name: string;
   bill_number: string;
-  bill_date?: string;
-  lane: string;
+  bill_date: string | null;
+  shipment_reference: string | null;
+  lane: string | null;
   total_amount: number;
-  status: string;
-  confidence_score: number | null;
+  approved_amount: number | null;
+  resolution: string | null;
+  status: BillStatus;
   decision: string | null;
-  decision_reason?: string | null;
-  evidence?: FreightEvidence | null;
-  created_at?: string;
+  confidence_score: number | null;
+  issues: Issue[];
+  reviewed_by: string | null;
+  created_at: string | null;
+  updated_at: string | null;
 };
 
-export type FreightEvidence = {
-  findings?: Array<{ code?: string; severity?: string; message?: string }>;
-  chosen_contract?: { id?: string } | null;
+export type RateRow = {
+  lane: string;
+  description?: string | null;
+  unit?: "kg" | "FTL" | null;
+  rate_per_kg?: number | null;
+  rate_per_unit?: number | null;
+  unit_capacity_kg?: number | null;
+  alternate_rate_per_kg?: number | null;
+  min_charge?: number | null;
+  min_weight_kg?: number | null;
+  fuel_surcharge_percent: number;
+  revised_on?: string | null;
+  revised_fuel_surcharge_percent?: number | null;
+  gst_percent?: number | null;
+};
+
+export type BillEvidence = {
+  findings?: Issue[];
+  chosen_contract?: (Partial<Contract> & { id?: string; matched_rate_row?: RateRow | null }) | null;
   ambiguity_note?: string | null;
-  graph_anomalies?: Array<Record<string, unknown>>;
+  shipment?: Record<string, unknown> | null;
+  bols?: Array<Record<string, unknown>>;
+  bols_count?: number;
+  prior_billed_weight?: number;
+  prior_bill_ids?: string[];
+  graph_anomalies?: Issue[];
+  agent_error?: string | null;
+  payload_extra_fields?: Record<string, unknown>;
+  [key: string]: unknown;
 };
 
-export type NewFreightBill = {
-  carrier_id?: string;
+export type Bill = BillSummary & {
+  workflow_type: string;
+  idempotency_key: string | null;
+  billed_weight_kg: number | null;
+  rate_per_kg: number | null;
+  billing_unit: string | null;
+  base_charge: number | null;
+  fuel_surcharge: number | null;
+  gst_amount: number | null;
+  decision_reason: string | null;
+  evidence: BillEvidence | null;
+  reviewer_decision: string | null;
+  reviewer_notes: string | null;
+  reviewed_at: string | null;
+  resolution_notes: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  processing_started_at: string | null;
+  processing_completed_at: string | null;
+  correlation_id: string | null;
+};
+
+export type BillInput = {
+  id?: string;
+  idempotency_key?: string;
+  carrier_id?: string | null;
   carrier_name: string;
   bill_number: string;
   bill_date: string;
-  shipment_reference?: string;
+  shipment_reference?: string | null;
   lane: string;
   billed_weight_kg: number;
-  rate_per_kg?: number;
+  rate_per_kg?: number | null;
+  billing_unit?: string;
   base_charge: number;
   fuel_surcharge: number;
   gst_amount: number;
   total_amount: number;
 };
 
+export type BillPatch = Partial<Omit<BillInput, "id" | "idempotency_key">>;
+
+export type IngestItemResult = {
+  id: string;
+  accepted: boolean;
+  status: string;
+  message?: string;
+  error?: string;
+};
+
+export type BulkIngestResult = {
+  total: number;
+  accepted: number;
+  rejected: number;
+  items: IngestItemResult[];
+};
+
 export type AuditEvent = {
   event: string;
   detail: Record<string, unknown> | null;
+  actor: string | null;
   created_at: string;
 };
 
-export type Metrics = {
-  tenant_id: string;
-  total_bills: number;
-  by_status: Record<string, number>;
-  by_decision: Record<string, number>;
-  avg_confidence_score: number | null;
+export type ReviewDecision = "approve" | "dispute" | "reject";
+export type DisputeOutcome = "credit_note" | "withdrawn" | "upheld";
+
+export type Carrier = {
+  id: string;
+  name: string;
+  carrier_code: string;
+  gstin: string | null;
+  bank_account: string | null;
+  status: string;
+  onboarded_on: string | null;
+  contract_count: number;
+  shipment_count: number;
+  bill_count: number;
+  open_exceptions: number;
+};
+
+export type CarrierInput = {
+  name: string;
+  carrier_code: string;
+  gstin?: string | null;
+  bank_account?: string | null;
+  status?: string;
+  onboarded_on?: string | null;
+};
+
+export type Contract = {
+  id: string;
+  carrier_id: string;
+  carrier_name: string;
+  effective_date: string;
+  expiry_date: string;
+  status: string;
+  notes: string | null;
+  rate_card: RateRow[];
+  is_active_today: boolean;
+};
+
+export type ContractInput = {
+  id?: string;
+  carrier_id: string;
+  effective_date: string;
+  expiry_date: string;
+  status: string;
+  notes?: string | null;
+  rate_card: RateRow[];
+};
+
+export type Bol = {
+  id: string;
+  shipment_id?: string;
+  delivery_date: string | null;
+  actual_weight_kg: number | null;
+  notes: string | null;
+};
+
+export type BolInput = {
+  id?: string;
+  delivery_date: string;
+  actual_weight_kg: number;
+  notes?: string | null;
+};
+
+export type Shipment = {
+  id: string;
+  carrier_id: string;
+  carrier_name: string;
+  contract_id: string | null;
+  lane: string;
+  shipment_date: string | null;
+  status: string | null;
+  total_weight_kg: number | null;
+  notes: string | null;
+  bol_count: number;
+  delivered_weight_kg: number;
+  billed_weight_kg: number;
+  bill_count: number;
+};
+
+export type ShipmentDetail = Shipment & {
+  bols: Bol[];
+  bills: BillSummary[];
+};
+
+export type ShipmentInput = {
+  id?: string;
+  carrier_id: string;
+  contract_id?: string | null;
+  lane: string;
+  shipment_date: string;
+  status?: string;
+  total_weight_kg: number;
+  notes?: string | null;
+  bols?: BolInput[];
+};
+
+export type PartnerFirm = {
+  id: string;
+  name: string;
+  firm_type: string;
+  registration_number: string | null;
+  gstin: string | null;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string | null;
+  status: string;
+};
+
+export type PartnerInput = {
+  name: string;
+  registration_number?: string | null;
+  gstin?: string | null;
+  contact_name: string;
+  contact_email: string;
+  contact_phone?: string | null;
 };
 
 export type CompanyProfile = {
@@ -96,14 +303,49 @@ export type CompanyProfile = {
   ca_partner_firm: PartnerFirm | null;
 };
 
-export type PartnerFirm = {
-  id: string;
-  name: string;
-  firm_type: string;
-  registration_number: string | null;
-  gstin: string | null;
-  contact_name: string;
-  contact_email: string;
-  contact_phone: string | null;
-  status: string;
+export type CompanyInput = {
+  legal_name: string;
+  display_name: string;
+  gstin?: string | null;
+  country?: string;
+  timezone?: string;
+  billing_email: string;
+  ca_partner_firm_id?: string | null;
 };
+
+export type UserInput = {
+  username: string;
+  display_name: string;
+  email: string;
+  role: Exclude<Role, "demo_admin">;
+  password: string;
+};
+
+export type UserPatch = Partial<{
+  display_name: string;
+  email: string;
+  role: Exclude<Role, "demo_admin">;
+  status: string;
+  password: string;
+}>;
+
+export type Metrics = {
+  tenant_id: string;
+  total_bills: number;
+  by_status: Record<string, number>;
+  by_decision: Record<string, number>;
+  avg_confidence_score: number | null;
+  billed_value: number;
+  approved_value: number;
+  held_value: number;
+  recovered_value: number;
+  auto_approval_rate: number | null;
+  review_backlog: number;
+  oldest_review_age_hours: number | null;
+  avg_processing_seconds: number | null;
+  top_exceptions: Array<{ code: string; count: number }>;
+  carriers: Array<{ carrier_id: string | null; carrier_name: string; bills: number; billed_value: number; held: number }>;
+  daily: Array<{ date: string; bills: number; billed_value: number; held: number }>;
+};
+
+export type HealthStatus = { status: string; [key: string]: unknown };

@@ -1,77 +1,265 @@
-import type { AuditEvent, CompanyDraft, CompanyProfile, FreightBill, Metrics, NewFreightBill, PartnerDraft, PartnerFirm, SessionProfile, UserSession } from "../types";
+import type {
+  AuditEvent,
+  AuthResponse,
+  Bill,
+  BillInput,
+  BillPatch,
+  BillSummary,
+  Bol,
+  BolInput,
+  BulkIngestResult,
+  Carrier,
+  CarrierInput,
+  CompanyInput,
+  CompanyProfile,
+  Contract,
+  ContractInput,
+  DisputeOutcome,
+  HealthStatus,
+  Metrics,
+  Page,
+  PartnerFirm,
+  PartnerInput,
+  ReviewDecision,
+  Session,
+  SessionProfile,
+  Shipment,
+  ShipmentDetail,
+  ShipmentInput,
+  User,
+  UserInput,
+  UserPatch,
+} from "../types";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
-type RequestOptions = RequestInit & {
-  session: UserSession;
-};
+export class ApiError extends Error {
+  status: number;
 
-function authHeader(session: UserSession) {
-  return `Basic ${btoa(`${session.username}:${session.password}`)}`;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
 
-async function request<T>(path: string, { session, headers, ...options }: RequestOptions): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      Authorization: authHeader(session),
-      "X-Tenant-ID": session.tenantId,
-      "Content-Type": "application/json",
-      ...headers,
-    },
-  });
+let currentSession: Session | null = null;
+let onUnauthorized: (() => void) | null = null;
 
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(detail || `Request failed with ${response.status}`);
+export function configureApi(session: Session | null, unauthorizedHandler: (() => void) | null) {
+  currentSession = session;
+  onUnauthorized = unauthorizedHandler;
+}
+
+type Query = Record<string, string | number | boolean | null | undefined | string[]>;
+
+function buildQuery(query?: Query) {
+  if (!query) return "";
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value)) {
+      if (value.length) params.set(key, value.join(","));
+    } else {
+      params.set(key, String(value));
+    }
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+/** Turn a FastAPI error body (string detail or validation list) into one readable sentence. */
+export function readableError(body: unknown, status: number): string {
+  if (body && typeof body === "object" && "detail" in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail
+        .map((item) => {
+          if (item && typeof item === "object") {
+            const loc = Array.isArray((item as { loc?: unknown[] }).loc)
+              ? ((item as { loc: unknown[] }).loc.filter((part) => part !== "body").join(" › "))
+              : "";
+            const msg = (item as { msg?: string }).msg ?? "Invalid value";
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return String(item);
+        })
+        .join("; ");
+    }
+    if (detail && typeof detail === "object") return JSON.stringify(detail);
+  }
+  if (typeof body === "string" && body.trim()) return body;
+  if (status === 0) return "The API could not be reached.";
+  return `Request failed (${status})`;
+}
+
+type RequestOptions = Omit<RequestInit, "body"> & {
+  query?: Query;
+  body?: unknown;
+  auth?: boolean;
+  tenantId?: string;
+};
+
+async function request<T>(path: string, { query, body, auth = true, tenantId, headers, ...init }: RequestOptions = {}): Promise<T> {
+  const finalHeaders: Record<string, string> = { Accept: "application/json", ...(headers as Record<string, string> | undefined) };
+  if (body !== undefined) finalHeaders["Content-Type"] = "application/json";
+  if (auth && currentSession) {
+    finalHeaders.Authorization = `Bearer ${currentSession.token}`;
+  }
+  const tenant = tenantId ?? currentSession?.tenantId;
+  if (tenant) finalHeaders["X-Tenant-ID"] = tenant;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}${buildQuery(query)}`, {
+      ...init,
+      headers: finalHeaders,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "The API could not be reached. Check that the backend is running.");
   }
 
-  return response.json() as Promise<T>;
+  if (response.status === 204) return undefined as T;
+
+  const text = await response.text();
+  let parsed: unknown = text;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = text;
+  }
+
+  if (!response.ok) {
+    if (response.status === 401 && auth && currentSession && onUnauthorized) {
+      onUnauthorized();
+    }
+    throw new ApiError(response.status, readableError(parsed, response.status));
+  }
+  return parsed as T;
 }
 
-export const api = {
-  session: (session: UserSession) => request<SessionProfile>("/session", { session }),
-  metrics: (session: UserSession) => request<Metrics>("/metrics", { session }),
-  bills: (session: UserSession, limit = 100) => request<FreightBill[]>(`/freight-bills?limit=${limit}`, { session }),
-  bill: (session: UserSession, id: string) => request<FreightBill>(`/freight-bills/${id}`, { session }),
-  audit: (session: UserSession, id: string) => request<AuditEvent[]>(`/freight-bills/${id}/audit`, { session }),
-  reviewQueue: (session: UserSession) => request<FreightBill[]>("/review-queue?limit=100", { session }),
-  createBill: (session: UserSession, bill: NewFreightBill) => request<{ id: string; status: string; message: string }>("/freight-bills", {
-    session,
-    method: "POST",
-    body: JSON.stringify(bill),
-  }),
-  submitReview: (session: UserSession, id: string, decision: string, notes: string) => request<{ id: string; message: string }>(`/review/${id}`, {
-    session,
-    method: "POST",
-    body: JSON.stringify({ reviewer_decision: decision, reviewer_notes: notes }),
-  }),
-  company: (session: UserSession) => request<CompanyProfile | null>("/company", { session }),
-  saveCompany: (session: UserSession, draft: CompanyDraft) => request<CompanyProfile>("/company", {
-    session,
-    method: "PUT",
-    body: JSON.stringify({
-      legal_name: draft.legalName,
-      display_name: draft.displayName,
-      gstin: draft.gstin || null,
-      billing_email: draft.billingEmail,
-      timezone: draft.timezone,
-      country: "IN",
-    }),
-  }),
-  partners: (session: UserSession) => request<PartnerFirm[]>("/partner-firms", { session }),
-  savePartner: (session: UserSession, draft: PartnerDraft) => request<PartnerFirm>("/partner-firms", {
-    session,
-    method: "POST",
-    body: JSON.stringify({
-      name: draft.name,
-      registration_number: draft.registrationNumber || null,
-      gstin: draft.gstin || null,
-      contact_name: draft.contactName,
-      contact_email: draft.contactEmail,
-      contact_phone: draft.contactPhone || null,
-    }),
-  }),
-  loadDemo: (session: UserSession) => request<{ status: string }>("/admin/demo/load", { session, method: "POST" }),
-  deleteDemo: (session: UserSession) => request<{ status: string }>("/admin/demo", { session, method: "DELETE" }),
+export type BillQuery = {
+  status?: string[];
+  q?: string;
+  carrier_id?: string;
+  date_from?: string;
+  date_to?: string;
+  sort?: string;
+  limit?: number;
+  offset?: number;
 };
+
+export const api = {
+  // Auth
+  login: (tenantId: string, username: string, password: string) =>
+    request<AuthResponse>("/auth/login", {
+      method: "POST",
+      auth: false,
+      tenantId,
+      body: { tenant_id: tenantId, username, password },
+    }),
+  signup: (input: { workspace_id: string; company_name: string; display_name: string; email: string; username: string; password: string }) =>
+    request<AuthResponse>("/auth/signup", { method: "POST", auth: false, tenantId: input.workspace_id, body: input }),
+  logout: () => request<void>("/auth/logout", { method: "POST" }),
+  session: () => request<SessionProfile>("/session"),
+
+  // Health
+  healthDb: () => request<HealthStatus>("/health/db", { auth: false }),
+  healthGraph: () => request<HealthStatus>("/health/graph", { auth: false }),
+
+  // Metrics
+  metrics: () => request<Metrics>("/metrics"),
+
+  // Bills
+  bills: (query: BillQuery = {}) => request<Page<BillSummary>>("/freight-bills", { query }),
+  bill: (id: string) => request<Bill>(`/freight-bills/${encodeURIComponent(id)}`),
+  audit: (id: string) => request<AuditEvent[]>(`/freight-bills/${encodeURIComponent(id)}/audit`),
+  createBill: (bill: BillInput) =>
+    request<{ id: string; status: string; message: string }>("/freight-bills", { method: "POST", body: bill }),
+  createBills: (bills: BillInput[]) => request<BulkIngestResult>("/freight-bills", { method: "POST", body: bills }),
+  updateBill: (id: string, patch: BillPatch) =>
+    request<Bill>(`/freight-bills/${encodeURIComponent(id)}`, { method: "PATCH", body: patch }),
+  deleteBill: (id: string) => request<void>(`/freight-bills/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  reauditBill: (id: string) =>
+    request<{ id: string; status: string }>(`/freight-bills/${encodeURIComponent(id)}/reaudit`, { method: "POST" }),
+  review: (id: string, decision: ReviewDecision, notes: string) =>
+    request<{ id: string; message: string }>(`/review/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: { reviewer_decision: decision, reviewer_notes: notes || null },
+    }),
+  resolveDispute: (id: string, outcome: DisputeOutcome, approvedAmount: number | null, notes: string) =>
+    request<Bill>(`/freight-bills/${encodeURIComponent(id)}/resolve-dispute`, {
+      method: "POST",
+      body: { outcome, approved_amount: approvedAmount, notes: notes || null },
+    }),
+
+  // Carriers
+  carriers: (query: { q?: string; status?: string; limit?: number; offset?: number } = {}) =>
+    request<Page<Carrier>>("/carriers", { query }),
+  carrier: (id: string) => request<Carrier>(`/carriers/${encodeURIComponent(id)}`),
+  createCarrier: (input: CarrierInput) => request<Carrier>("/carriers", { method: "POST", body: input }),
+  updateCarrier: (id: string, input: Partial<CarrierInput>) =>
+    request<Carrier>(`/carriers/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
+  deleteCarrier: (id: string) => request<void>(`/carriers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Contracts
+  contracts: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number } = {}) =>
+    request<Page<Contract>>("/contracts", { query }),
+  contract: (id: string) => request<Contract>(`/contracts/${encodeURIComponent(id)}`),
+  createContract: (input: ContractInput) => request<Contract>("/contracts", { method: "POST", body: input }),
+  updateContract: (id: string, input: Partial<ContractInput>) =>
+    request<Contract>(`/contracts/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
+  deleteContract: (id: string) => request<void>(`/contracts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Shipments and BOLs
+  shipments: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number } = {}) =>
+    request<Page<Shipment>>("/shipments", { query }),
+  shipment: (id: string) => request<ShipmentDetail>(`/shipments/${encodeURIComponent(id)}`),
+  createShipment: (input: ShipmentInput) => request<ShipmentDetail>("/shipments", { method: "POST", body: input }),
+  updateShipment: (id: string, input: Partial<ShipmentInput>) =>
+    request<ShipmentDetail>(`/shipments/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
+  deleteShipment: (id: string) => request<void>(`/shipments/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  createBol: (shipmentId: string, input: BolInput) =>
+    request<Bol>(`/shipments/${encodeURIComponent(shipmentId)}/bols`, { method: "POST", body: input }),
+  updateBol: (id: string, input: Partial<BolInput>) =>
+    request<Bol>(`/bols/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
+  deleteBol: (id: string) => request<void>(`/bols/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Company and partners
+  company: () => request<CompanyProfile | null>("/company"),
+  saveCompany: (input: CompanyInput) => request<CompanyProfile>("/company", { method: "PUT", body: input }),
+  partners: () => request<PartnerFirm[]>("/partner-firms"),
+  createPartner: (input: PartnerInput) => request<PartnerFirm>("/partner-firms", { method: "POST", body: input }),
+  updatePartner: (id: string, input: Partial<PartnerInput>) =>
+    request<PartnerFirm>(`/partner-firms/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
+  deletePartner: (id: string) => request<void>(`/partner-firms/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Team
+  users: () => request<User[]>("/users"),
+  createUser: (input: UserInput) => request<User>("/users", { method: "POST", body: input }),
+  updateUser: (id: string, input: UserPatch) =>
+    request<User>(`/users/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
+  deleteUser: (id: string) => request<void>(`/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // Workspace data tools
+  rebuildGraph: () => request<{ status: string; message: string }>("/admin/rebuild-graph", { method: "POST" }),
+  loadDemo: () => request<{ status: string; message: string }>("/admin/demo/load", { method: "POST" }),
+  deleteDemo: () => request<{ status: string; message: string }>("/admin/demo", { method: "DELETE" }),
+  deleteAllData: () =>
+    request<{ status: string; message: string }>("/admin/data", { method: "DELETE", query: { confirm: "DELETE_ALL" } }),
+};
+
+/** Fetch every page of a paged bill query (used by CSV export). */
+export async function fetchAllBills(query: BillQuery, max = 5000): Promise<BillSummary[]> {
+  const pageSize = 500;
+  const all: BillSummary[] = [];
+  let offset = 0;
+  while (offset < max) {
+    const page = await api.bills({ ...query, limit: pageSize, offset });
+    all.push(...page.items);
+    offset += page.items.length;
+    if (!page.items.length || offset >= page.total) break;
+  }
+  return all;
+}
