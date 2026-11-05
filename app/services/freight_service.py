@@ -215,6 +215,7 @@ async def persist_result(
         fb.status = FreightBillStatus.awaiting_review
     else:
         fb.status = _map_decision_to_status(decision)
+    fb.approved_amount = fb.total_amount if fb.status == FreightBillStatus.approved else None
     fb.processing_completed_at = datetime.utcnow()
 
     for ev in audit_events[audit_from:]:
@@ -351,30 +352,3 @@ async def get_audit_entries(db: AsyncSession, bill_id: str, tenant_id: str | Non
         .order_by(AuditLog.created_at.asc())
     )
     return result.scalars().all()
-
-
-async def get_metrics(db: AsyncSession, tenant_id: str | None = None) -> dict:
-    tenant_id = normalize_tenant_id(tenant_id)
-    result = await db.execute(select(FreightBill).where(FreightBill.tenant_id == tenant_id))
-    all_bills = result.scalars().all()
-
-    total = len(all_bills)
-    by_status: dict[str, int] = {}
-    by_decision: dict[str, int] = {}
-    confidences = []
-
-    for fb in all_bills:
-        status_key = fb.status.value if fb.status else "unknown"
-        by_status[status_key] = by_status.get(status_key, 0) + 1
-        if fb.decision:
-            by_decision[fb.decision] = by_decision.get(fb.decision, 0) + 1
-        if fb.confidence_score is not None:
-            confidences.append(fb.confidence_score)
-
-    return {
-        "tenant_id": tenant_id,
-        "total_bills": total,
-        "by_status": by_status,
-        "by_decision": by_decision,
-        "avg_confidence_score": round(sum(confidences) / len(confidences), 3) if confidences else None,
-    }

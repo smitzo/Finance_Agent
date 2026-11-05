@@ -1,32 +1,94 @@
+import base64
+
 import pytest
 from fastapi import HTTPException
-from fastapi.security import HTTPBasicCredentials
+from starlette.requests import Request
 
-from app.auth import require_current_user
-
-
-def credentials(username: str, password: str) -> HTTPBasicCredentials:
-    return HTTPBasicCredentials(username=username, password=password)
-
-
-def test_demo_credentials_are_admin_for_demo_tenant() -> None:
-    user = require_current_user(credentials("demo", "demo"), "demo")
-
-    assert user.username == "demo"
-    assert user.tenant_id == "demo"
-    assert user.role == "demo_admin"
-    assert user.is_admin is True
+from app.auth import (
+    AuthenticatedUser,
+    bootstrap_identity,
+    hash_password,
+    hash_token,
+    require_admin,
+    require_current_user,
+    require_reviewer,
+    verify_password,
+)
 
 
-def test_demo_credentials_cannot_cross_tenants() -> None:
-    with pytest.raises(HTTPException) as exc_info:
-        require_current_user(credentials("demo", "demo"), "default")
-
-    assert exc_info.value.status_code == 401
+def _request(headers: dict[str, str]) -> Request:
+    raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+    return Request({"type": "http", "method": "GET", "path": "/", "headers": raw, "query_string": b""})
 
 
-def test_admin_credentials_keep_cross_tenant_bootstrap_access() -> None:
-    user = require_current_user(credentials("admin", "admin"), "demo")
+def _basic(user: str, password: str) -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
-    assert user.role == "admin"
-    assert user.tenant_id == "demo"
+
+def test_password_hash_round_trip_and_salting() -> None:
+    first = hash_password("correct horse", iterations=1000)
+    second = hash_password("correct horse", iterations=1000)
+    assert first != second
+    assert verify_password("correct horse", first)
+    assert not verify_password("wrong horse", first)
+    assert not verify_password("anything", "not-a-hash")
+    assert not verify_password("anything", None)
+
+
+def test_token_hash_is_stable_and_not_the_token() -> None:
+    assert hash_token("abc") == hash_token("abc")
+    assert hash_token("abc") != "abc" and len(hash_token("abc")) == 64
+
+
+def test_demo_identity_is_limited_to_demo_tenant() -> None:
+    demo = bootstrap_identity("demo", "demo", "demo")
+    assert demo is not None and demo.is_demo and demo.role == "admin"
+    assert bootstrap_identity("demo", "demo", "acme") is None
+
+
+def test_bootstrap_admin_acts_on_header_tenant() -> None:
+    admin = bootstrap_identity("admin", "admin", "acme")
+    assert admin is not None and admin.tenant_id == "acme" and admin.is_bootstrap
+
+
+def test_bootstrap_can_be_disabled(monkeypatch) -> None:
+    from app import auth
+
+    monkeypatch.setattr(auth.settings, "bootstrap_auth_enabled", False)
+    assert bootstrap_identity("admin", "admin", "acme") is None
+
+
+@pytest.mark.asyncio
+async def test_basic_auth_rejects_wrong_password_and_missing_credentials() -> None:
+    with pytest.raises(HTTPException) as wrong:
+        await require_current_user(_request({"Authorization": _basic("admin", "nope")}), db=None)
+    assert wrong.value.status_code == 401
+    with pytest.raises(HTTPException) as missing:
+        await require_current_user(_request({}), db=None)
+    assert missing.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_basic_bootstrap_admin_uses_tenant_header() -> None:
+    user = await require_current_user(
+        _request({"Authorization": _basic("admin", "admin"), "X-Tenant-ID": "acme"}), db=None
+    )
+    assert user.tenant_id == "acme" and user.role == "admin"
+
+
+@pytest.mark.asyncio
+async def test_role_dependencies() -> None:
+    viewer = AuthenticatedUser(username="v", role="viewer", tenant_id="acme")
+    reviewer = AuthenticatedUser(username="r", role="reviewer", tenant_id="acme")
+    admin = AuthenticatedUser(username="a", role="admin", tenant_id="acme")
+
+    for dependency, allowed, denied in (
+        (require_reviewer, [reviewer, admin], [viewer]),
+        (require_admin, [admin], [viewer, reviewer]),
+    ):
+        for user in allowed:
+            assert await dependency(user) is user
+        for user in denied:
+            with pytest.raises(HTTPException) as exc:
+                await dependency(user)
+            assert exc.value.status_code == 403

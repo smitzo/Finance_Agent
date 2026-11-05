@@ -1,61 +1,260 @@
-"""Basic authentication and authorization dependencies."""
+"""Authentication and authorization.
+
+Workspace users sign in with a tenant, username and password and receive an
+opaque bearer token; only its SHA-256 is stored. A session is bound to the
+tenant it was issued for, so changing ``X-Tenant-ID`` cannot reach another
+workspace.
+
+Bootstrap identities from the environment (``ADMIN_USERNAME``/``DEMO_USERNAME``)
+exist for local development and seeding scripts. They are accepted over HTTP
+Basic or exchanged for a session via ``/auth/login`` and can be switched off
+with ``BOOTSTRAP_AUTH_ENABLED=false``. The bootstrap admin acts on the tenant
+named in ``X-Tenant-ID``; the demo identity is limited to the demo tenant.
+
+Roles: ``viewer`` reads; ``reviewer`` also ingests, corrects, reviews and
+maintains master data; ``admin`` also deletes, manages the team, company and
+partner firms, and runs admin tools.
+"""
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
+import hmac
 import secrets
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 
-from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi import Depends, HTTPException, Request, status
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.tenancy import tenant_from_header
+from app.db.session import get_db
+from app.models.db_models import AppUser, UserSession
+from app.tenancy import normalize_tenant_id
 
-security = HTTPBasic()
 settings = get_settings()
 
+ROLES = ("viewer", "reviewer", "admin")
+ROLE_RANK = {role: rank for rank, role in enumerate(ROLES)}
+PBKDF2_ITERATIONS = 600_000
+_LAST_SEEN_RESOLUTION = timedelta(minutes=5)
+
+
+# ── Passwords and tokens ─────────────────────────────────────────────────────
+
+def hash_password(password: str, iterations: int = PBKDF2_ITERATIONS) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return "pbkdf2_sha256${}${}${}".format(
+        iterations,
+        base64.b64encode(salt).decode("ascii"),
+        base64.b64encode(digest).decode("ascii"),
+    )
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    try:
+        scheme, iterations, salt_b64, digest_b64 = (stored or "").split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(digest_b64)
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations))
+    except (ValueError, binascii.Error):
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+# ── Identity ─────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class AuthenticatedUser:
     username: str
     role: str
-    is_admin: bool
     tenant_id: str
+    display_name: str = ""
+    email: str | None = None
+    user_id: str | None = None
+    is_demo: bool = False
+    is_bootstrap: bool = False
+    session_hash: str | None = None
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+    def has_role(self, minimum: str) -> bool:
+        return ROLE_RANK.get(self.role, -1) >= ROLE_RANK[minimum]
 
 
-def require_current_user(
-    credentials: HTTPBasicCredentials = Depends(security),
-    tenant_id: str = Depends(tenant_from_header),
-) -> AuthenticatedUser:
-    username_ok = secrets.compare_digest(credentials.username, settings.admin_username)
-    password_ok = secrets.compare_digest(credentials.password, settings.admin_password)
-    if username_ok and password_ok:
-        return AuthenticatedUser(
-            username=credentials.username,
-            role="admin",
-            is_admin=True,
-            tenant_id=tenant_id,
-        )
-
-    demo_tenant_ok = secrets.compare_digest(tenant_id, settings.demo_tenant_id)
-    demo_username_ok = secrets.compare_digest(credentials.username, settings.demo_username)
-    demo_password_ok = secrets.compare_digest(credentials.password, settings.demo_password)
-    if demo_tenant_ok and demo_username_ok and demo_password_ok:
-        return AuthenticatedUser(
-            username=credentials.username,
-            role="demo_admin",
-            is_admin=True,
-            tenant_id=tenant_id,
-        )
-
-    raise HTTPException(
+def _unauthorized(detail: str = "Invalid authentication credentials") -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid authentication credentials",
-        headers={"WWW-Authenticate": "Basic"},
+        detail=detail,
+        headers={"WWW-Authenticate": 'Bearer, Basic realm="FreightFlow"'},
     )
 
 
-def require_admin(user: AuthenticatedUser = Depends(require_current_user)) -> AuthenticatedUser:
-    if user.is_admin:
+def bootstrap_identity(username: str, password: str, tenant_id: str) -> AuthenticatedUser | None:
+    """Environment identities for local development; None when disabled or wrong."""
+    if not settings.bootstrap_auth_enabled:
+        return None
+    if secrets.compare_digest(username, settings.admin_username) and secrets.compare_digest(
+        password, settings.admin_password
+    ):
+        return AuthenticatedUser(
+            username=username,
+            role="admin",
+            tenant_id=tenant_id,
+            display_name="Administrator",
+            is_bootstrap=True,
+        )
+    if (
+        secrets.compare_digest(tenant_id, settings.demo_tenant_id)
+        and secrets.compare_digest(username, settings.demo_username)
+        and secrets.compare_digest(password, settings.demo_password)
+    ):
+        return AuthenticatedUser(
+            username=username,
+            role="admin",
+            tenant_id=tenant_id,
+            display_name="Demo administrator",
+            is_demo=True,
+            is_bootstrap=True,
+        )
+    return None
+
+
+def _header_tenant(request: Request) -> str | None:
+    raw = request.headers.get("X-Tenant-ID")
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return normalize_tenant_id(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _parse_basic(value: str) -> tuple[str, str]:
+    try:
+        decoded = base64.b64decode(value, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError) as exc:
+        raise _unauthorized() from exc
+    username, sep, password = decoded.partition(":")
+    if not sep:
+        raise _unauthorized()
+    return username, password
+
+
+async def _session_user(db: AsyncSession, token: str) -> AuthenticatedUser:
+    now = datetime.utcnow()
+    token_hash = hash_token(token)
+    row = (await db.execute(select(UserSession).where(UserSession.token_hash == token_hash))).scalars().first()
+    if row is None or row.revoked_at is not None or row.expires_at <= now:
+        raise _unauthorized("Session expired or signed out")
+
+    role, display_name, email = row.role, row.display_name, row.email
+    if row.user_id:
+        # Role and status changes apply immediately to existing sessions.
+        user = await db.get(AppUser, row.user_id)
+        if user is None or user.status != "active" or user.tenant_id != row.tenant_id:
+            raise _unauthorized("Account is disabled")
+        role, display_name, email = user.role, user.display_name, user.email
+
+    if row.last_seen_at is None or now - row.last_seen_at > _LAST_SEEN_RESOLUTION:
+        await db.execute(
+            update(UserSession).where(UserSession.token_hash == token_hash).values(last_seen_at=now)
+        )
+        await db.commit()
+
+    return AuthenticatedUser(
+        username=row.username,
+        role=role,
+        tenant_id=row.tenant_id,
+        display_name=display_name,
+        email=email,
+        user_id=row.user_id,
+        is_demo=row.tenant_id == settings.demo_tenant_id and row.user_id is None,
+        is_bootstrap=row.user_id is None,
+        session_hash=token_hash,
+    )
+
+
+async def require_current_user(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AuthenticatedUser:
+    header_tenant = _header_tenant(request)
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, value = authorization.partition(" ")
+    scheme = scheme.lower()
+
+    if scheme == "bearer" and value.strip():
+        user = await _session_user(db, value.strip())
+        if header_tenant is not None and header_tenant != user.tenant_id:
+            raise HTTPException(status_code=403, detail="This session belongs to another workspace")
         return user
-    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+
+    if scheme == "basic" and value.strip():
+        username, password = _parse_basic(value.strip())
+        tenant_id = header_tenant or normalize_tenant_id(None)
+        user = bootstrap_identity(username, password, tenant_id)
+        if user is not None:
+            return user
+        raise _unauthorized()
+
+    raise _unauthorized("Authentication required")
+
+
+async def current_tenant(user: AuthenticatedUser = Depends(require_current_user)) -> str:
+    """The tenant every query must be scoped to: always the caller's own."""
+    return user.tenant_id
+
+
+def _require(minimum: str):
+    async def dependency(user: AuthenticatedUser = Depends(require_current_user)) -> AuthenticatedUser:
+        if not user.has_role(minimum):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"{minimum.capitalize()} role required",
+            )
+        return user
+
+    dependency.__name__ = f"require_{minimum}"
+    return dependency
+
+
+require_reviewer = _require("reviewer")
+require_admin = _require("admin")
+
+
+async def create_session(db: AsyncSession, user: AuthenticatedUser) -> tuple[str, datetime]:
+    token = secrets.token_urlsafe(32)
+    expires_at = datetime.utcnow() + timedelta(hours=settings.session_ttl_hours)
+    db.add(UserSession(
+        token_hash=hash_token(token),
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+        username=user.username,
+        display_name=user.display_name or user.username,
+        email=user.email,
+        role=user.role,
+        expires_at=expires_at,
+    ))
+    await db.flush()
+    return token, expires_at
+
+
+async def revoke_user_sessions(db: AsyncSession, user_id: str) -> None:
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=datetime.utcnow())
+    )
