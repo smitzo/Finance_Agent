@@ -92,3 +92,10 @@ async def test_role_dependencies() -> None:
             with pytest.raises(HTTPException) as exc:
                 await dependency(user)
             assert exc.value.status_code == 403
+
+
+def test_legacy_dashboard_is_gone() -> None:
+    from app.main import app
+
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert not any(path.startswith("/dashboard") for path in paths)
