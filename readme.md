@@ -267,7 +267,7 @@ docker compose run --rm migrate alembic current
 docker compose run --rm migrate alembic upgrade head
 ```
 
-The migration chain includes the core baseline, tenant/workflow columns, idempotency, company/partner/auth models, worker observability columns, the `failed` status with reviewer attribution, and sessions, exact `NUMERIC` money and dispute resolution.
+The migration chain includes the core baseline, tenant/workflow columns, idempotency, company/partner/auth models, worker observability columns, the `failed` status with reviewer attribution, sessions, exact `NUMERIC` money and dispute resolution, and per-workspace composite keys (`0007`; its downgrade refuses to run once two workspaces share an ID).
 
 LangGraph separately owns `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, and `checkpoint_migrations` through `AsyncPostgresSaver.setup()`. The one-shot `migrate` service initializes them before prefork workers start. Runtime `Base.metadata.create_all()` is intentionally not used.
 

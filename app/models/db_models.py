@@ -9,7 +9,7 @@ source of truth for billing workflow state.
 from datetime import datetime
 from sqlalchemy import (
     Column, String, Integer, Float, Boolean, DateTime, Text, JSON, Numeric,
-    ForeignKey, Enum as SAEnum, UniqueConstraint, Index,
+    ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, Enum as SAEnum, UniqueConstraint, Index,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship
 import enum
@@ -117,11 +117,12 @@ class UserSession(Base):
 class Carrier(Base):
     __tablename__ = "carriers"
     __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "id", name="pk_carriers"),
         UniqueConstraint("tenant_id", "carrier_code", name="uq_carriers_tenant_code"),
         Index("ix_carriers_tenant_status", "tenant_id", "status"),
     )
 
-    id = Column(String, primary_key=True)
+    id = Column(String, nullable=False)
     tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
     name = Column(String, nullable=False)
     carrier_code = Column(String(10), nullable=False)
@@ -130,64 +131,63 @@ class Carrier(Base):
     status = Column(String(20), default="active")
     onboarded_on = Column(String(20))
 
-    contracts = relationship("CarrierContract", back_populates="carrier")
-    shipments = relationship("Shipment", back_populates="carrier")
-
 
 class CarrierContract(Base):
     __tablename__ = "carrier_contracts"
     __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "id", name="pk_carrier_contracts"),
+        ForeignKeyConstraint(["tenant_id", "carrier_id"], ["carriers.tenant_id", "carriers.id"],
+                             name="fk_carrier_contracts_carrier"),
         Index("ix_contracts_tenant_carrier_status", "tenant_id", "carrier_id", "status"),
     )
 
-    id = Column(String, primary_key=True)
+    id = Column(String, nullable=False)
     tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
-    carrier_id = Column(String, ForeignKey("carriers.id"), nullable=False)
+    carrier_id = Column(String, nullable=False)
     effective_date = Column(String(20), nullable=False)
     expiry_date = Column(String(20), nullable=False)
     status = Column(String(20), default="active")
     notes = Column(Text)
     rate_card = Column(JSON, nullable=False)
 
-    carrier = relationship("Carrier", back_populates="contracts")
-    shipments = relationship("Shipment", back_populates="contract")
-
 
 class Shipment(Base):
     __tablename__ = "shipments"
     __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "id", name="pk_shipments"),
+        ForeignKeyConstraint(["tenant_id", "carrier_id"], ["carriers.tenant_id", "carriers.id"],
+                             name="fk_shipments_carrier"),
+        ForeignKeyConstraint(["tenant_id", "contract_id"], ["carrier_contracts.tenant_id", "carrier_contracts.id"],
+                             name="fk_shipments_contract"),
         Index("ix_shipments_tenant_carrier_lane", "tenant_id", "carrier_id", "lane"),
     )
 
-    id = Column(String, primary_key=True)
+    id = Column(String, nullable=False)
     tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
-    carrier_id = Column(String, ForeignKey("carriers.id"), nullable=False)
-    contract_id = Column(String, ForeignKey("carrier_contracts.id"), nullable=True)
+    carrier_id = Column(String, nullable=False)
+    contract_id = Column(String, nullable=True)
     lane = Column(String(30), nullable=False)
     shipment_date = Column(String(20))
     status = Column(String(30))
     total_weight_kg = Column(Float)
     notes = Column(Text)
 
-    carrier = relationship("Carrier", back_populates="shipments")
-    contract = relationship("CarrierContract", back_populates="shipments")
-    bols = relationship("BillOfLading", back_populates="shipment")
-
 
 class BillOfLading(Base):
     __tablename__ = "bills_of_lading"
     __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "id", name="pk_bills_of_lading"),
+        ForeignKeyConstraint(["tenant_id", "shipment_id"], ["shipments.tenant_id", "shipments.id"],
+                             name="fk_bills_of_lading_shipment"),
         Index("ix_bols_tenant_shipment", "tenant_id", "shipment_id"),
     )
 
-    id = Column(String, primary_key=True)
+    id = Column(String, nullable=False)
     tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
-    shipment_id = Column(String, ForeignKey("shipments.id"), nullable=False)
+    shipment_id = Column(String, nullable=False)
     delivery_date = Column(String(20))
     actual_weight_kg = Column(Float)
     notes = Column(Text)
-
-    shipment = relationship("Shipment", back_populates="bols")
 
 
 # ── Transactional data ────────────────────────────────────────────────────────
@@ -205,6 +205,7 @@ class FreightBillStatus(str, enum.Enum):
 class FreightBill(Base):
     __tablename__ = "freight_bills"
     __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "id", name="pk_freight_bills"),
         UniqueConstraint("tenant_id", "carrier_id", "bill_number", name="uq_freight_bills_tenant_carrier_bill_number"),
         UniqueConstraint("tenant_id", "workflow_type", "idempotency_key", name="uq_freight_bills_tenant_workflow_idempotency"),
         Index("ix_freight_bills_tenant_status_created", "tenant_id", "status", "created_at"),
@@ -213,7 +214,7 @@ class FreightBill(Base):
         Index("ix_freight_bills_tenant_shipment_created", "tenant_id", "shipment_reference", "created_at"),
     )
 
-    id = Column(String, primary_key=True)
+    id = Column(String, nullable=False)
     tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
     workflow_type = Column(String(50), nullable=False, default=FREIGHT_AUDIT, server_default=FREIGHT_AUDIT)
     idempotency_key = Column(String(100), nullable=True)
@@ -262,22 +263,18 @@ class FreightBill(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    audit_entries = relationship(
-        "AuditLog", back_populates="freight_bill", order_by="AuditLog.created_at"
-    )
-
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "freight_bill_id"], ["freight_bills.tenant_id", "freight_bills.id"],
+                             name="fk_audit_logs_freight_bill"),
         Index("ix_audit_logs_tenant_bill_created", "tenant_id", "freight_bill_id", "created_at"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
-    freight_bill_id = Column(String, ForeignKey("freight_bills.id"), nullable=False)
+    freight_bill_id = Column(String, nullable=False)
     event = Column(String(80), nullable=False)
     detail = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
-
-    freight_bill = relationship("FreightBill", back_populates="audit_entries")

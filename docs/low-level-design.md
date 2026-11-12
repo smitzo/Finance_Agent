@@ -61,7 +61,7 @@ erDiagram
 
 `USER_SESSIONS` stores the SHA-256 of each bearer token with its tenant, user, role snapshot, expiry and revocation time. `APP_USERS` holds tenant-bound accounts with `viewer`, `reviewer` or `admin` roles.
 
-Every business query is scoped by `tenant_id`, taken from the caller's identity. Record identifiers are globally primary-keyed today: an ID already used in another workspace is refused with `409`, so callers should generate globally unique IDs or let the API generate them.
+Every business query is scoped by `tenant_id`, taken from the caller's identity. Carriers, contracts, shipments, BOLs and freight bills are keyed by `(tenant_id, id)`, and every reference between them includes the tenant, so workspaces can reuse identifiers from their own ERP and a row can never point at another workspace's record. Server-generated identifiers (companies, partner firms, users, sessions) remain globally unique random values.
 
 ## Graph projection
 
@@ -110,7 +110,7 @@ The state includes the raw bill, tenant, resolved evidence, findings, confidence
 
 ## Persistence ownership
 
-Alembic owns application tables through migrations `0000` to `0006`. `AsyncPostgresSaver.setup()` owns the LangGraph checkpoint tables. Alembic excludes those tables from autogeneration so the two migration systems do not fight over ownership.
+Alembic owns application tables through migrations `0000` to `0007`. `AsyncPostgresSaver.setup()` owns the LangGraph checkpoint tables. Alembic excludes those tables from autogeneration so the two migration systems do not fight over ownership.
 
 ## Concurrency invariants
 

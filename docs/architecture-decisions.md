@@ -131,3 +131,7 @@ Amounts are `NUMERIC(14,2)` (rates `NUMERIC(12,4)`); the ORM hands floats to rul
 ## OpenAI-only model adapter
 
 One provider keeps the bounded model paths (fuzzy carrier names, overlapping contracts, explanations) simple to configure, test and observe. Every path has a deterministic fallback, names that differ only in formatting never reach the model, and the billed rate is never shown to the model when it chooses a contract.
+
+## Identifiers are scoped per workspace
+
+Carrier, contract, shipment, BOL and freight-bill identifiers come from customers' ERPs and TMSs, so two workspaces will legitimately use the same values. They are keyed by `(tenant_id, id)` and the foreign keys include the tenant, which also makes a cross-workspace reference impossible at the database level rather than only in application code. Globally unique keys were simpler but leaked existence (a `409` revealed that another workspace used an ID) and forced customers to rename their records.
