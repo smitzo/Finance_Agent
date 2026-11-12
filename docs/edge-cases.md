@@ -4,7 +4,8 @@
 
 | Case | Current handling | Primary control |
 |---|---|---|
-| Repeated bill ID (in any workspace) | Reject intake with conflict | PostgreSQL lookup |
+| Repeated bill ID in the same workspace | Reject intake with conflict | PostgreSQL lookup |
+| Same record ID in two workspaces | Both accepted and audited independently | Composite keys `(tenant_id, id)` |
 | Retried idempotency key | Return previously accepted bill | Tenant/workflow unique key |
 | Repeated carrier bill number, including reformatted (`KRW/25-26/001` vs `krw-25-26-001`) | Reject at intake or agent decision; the later-ingested bill is the duplicate | Normalized-number lookup in PostgreSQL |
 | Missing carrier ID, name differs only in formatting | Deterministic match | `match_carrier_exactly` |
@@ -58,7 +59,6 @@ These are current limitations, not implemented safeguards:
 - GST is checked against the contracted rate or the valid slabs, not derived from place of supply, HSN/SAC or IGST/CGST split.
 - Negative values are blocked on API intake, but seed/database paths rely on trusted data.
 - Tolerances are global settings, not carrier-, lane- or rule-specific.
-- Record IDs are global primary keys: an ID used in one workspace is refused in another (`409`) rather than scoped per tenant.
 - Reviewer identity comes from workspace accounts; there is no SSO, MFA or external identity provider.
 - A committed bill and its Celery message are not atomically coupled; re-audit recovers lost messages manually.
 - Neo4j projection freshness has no stored watermark or reconciliation job.

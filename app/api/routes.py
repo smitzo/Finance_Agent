@@ -141,8 +141,11 @@ async def _ingest_one_bill(
 ) -> dict:
     bill_id = payload.id or f"FB-{uuid.uuid4().hex[:8].upper()}"
 
-    # Record IDs are unique across workspaces; a taken ID is refused, never a 500.
-    if await db.get(FreightBill, bill_id):
+    # Bill IDs are unique per workspace; other workspaces may reuse them.
+    taken = (await db.execute(select(FreightBill.id).where(
+        FreightBill.tenant_id == tenant_id, FreightBill.id == bill_id,
+    ))).first()
+    if taken:
         return {
             "id": bill_id,
             "accepted": False,

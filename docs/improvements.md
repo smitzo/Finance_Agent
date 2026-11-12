@@ -2,17 +2,16 @@
 
 ## Current maturity
 
-The project has durable processes, migrations, queue workers, checkpoints, tenant-scoped services, graph traversal, structured logs, a full UI, and real PostgreSQL integration coverage. Workspace accounts with tenant-bound sessions and roles, attributed and locked reviews, idempotent workers, record management, exact money and SQL metrics are in place. It is production-shaped, but the missing identity provider and production edge, missing outbox, globally keyed IDs and operational gaps mean it should not yet be exposed directly to the public internet.
+The project has durable processes, migrations, queue workers, checkpoints, tenant-scoped services, graph traversal, structured logs, a full UI, and real PostgreSQL integration coverage. Workspace accounts with tenant-bound sessions and roles, attributed and locked reviews, idempotent workers, record management, exact money and SQL metrics are in place. It is production-shaped, but the missing identity provider and production edge, missing outbox and operational gaps mean it should not yet be exposed directly to the public internet.
 
 ## Priority 0: security and correctness
 
 1. Federate workspace accounts with OIDC/OAuth2 and MFA, add service identities for ERP clients, rate-limit sign-in, and disable bootstrap identities in every shared environment.
 2. Terminate TLS, rate-limit endpoints, protect secrets, and add security headers at the edge.
-3. Scope record identifiers per tenant (composite keys) instead of global primary keys.
-4. Model currency and the GST regime (place of supply, IGST/CGST split, HSN/SAC).
-5. Add PostgreSQL row-level security as defense in depth.
-6. Add a transactional outbox so committed work is never lost before queue publication.
-7. Keep an immutable history of bill edits and deletions (deletion currently removes the bill's audit rows).
+3. Model currency and the GST regime (place of supply, IGST/CGST split, HSN/SAC).
+4. Add PostgreSQL row-level security as defense in depth.
+5. Add a transactional outbox so committed work is never lost before queue publication.
+6. Keep an immutable history of bill edits and deletions (deletion currently removes the bill's audit rows).
 
 ## Priority 1: operational reliability
 

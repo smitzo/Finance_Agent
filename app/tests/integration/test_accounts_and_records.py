@@ -226,7 +226,7 @@ async def test_bill_list_correction_dispute_resolution_and_metrics(api):
 
     async with AsyncSessionLocal() as db:
         for bill_id, status in ((first, "disputed"), (second, "disputed"), (third, "approved")):
-            fb = await db.get(FreightBill, bill_id)
+            fb = await db.get(FreightBill, (api.workspace, bill_id))
             fb.status = FreightBillStatus(status)
             fb.decision = "dispute" if status == "disputed" else "auto_approve"
             fb.approved_amount = fb.total_amount if status == "approved" else None
@@ -266,3 +266,78 @@ async def test_bill_list_correction_dispute_resolution_and_metrics(api):
 
     assert (await api.delete(f"/freight-bills/{third}", headers=admin)).status_code == 204
     assert (await api.get(f"/freight-bills/{third}", headers=admin)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_workspaces_reuse_record_ids_independently(api):
+    from app.db.session import AsyncSessionLocal
+    from app.models import db_models as m
+    from app.services.audit_context import load_audit_context
+
+    first = _auth((await _signup(api))["token"])
+    other_workspace = f"{api.workspace}-b"
+    second_body = (await api.post("/auth/signup", json={
+        "workspace_id": other_workspace, "company_name": "Second Foods Pvt Ltd",
+        "display_name": "Ravi Iyer", "email": "ravi@example.test", "username": "ravi", "password": "s3cure-pass",
+    })).json()
+    second = _auth(second_body["token"])
+
+    try:
+        for headers, weight in ((first, 500), (second, 900)):
+            assert (await api.post("/carriers", headers=headers, json={
+                "id": "CAR-SHARED", "name": "Konkan Roadways", "carrier_code": "KRW",
+            })).status_code == 201
+            assert (await api.post("/contracts", headers=headers, json={
+                "id": "CC-SHARED", "carrier_id": "CAR-SHARED", "effective_date": "2025-01-01",
+                "expiry_date": "2025-12-31", "rate_card": [RATE_ROW],
+            })).status_code == 201
+            assert (await api.post("/shipments", headers=headers, json={
+                "id": "SHP-SHARED", "carrier_id": "CAR-SHARED", "contract_id": "CC-SHARED", "lane": "DEL-BOM",
+                "shipment_date": "2025-06-01", "total_weight_kg": weight,
+                "bols": [{"id": "BOL-SHARED", "delivery_date": "2025-06-02", "actual_weight_kg": weight}],
+            })).status_code == 201
+            ingest = await api.post("/freight-bills", headers=headers, json=[{
+                "id": "FB-SHARED", "carrier_id": "CAR-SHARED", "carrier_name": "Konkan Roadways",
+                "bill_number": "KRW/1", "bill_date": "2025-06-03", "shipment_reference": "SHP-SHARED",
+                "lane": "DEL-BOM", "billed_weight_kg": weight, "rate_per_kg": 12, "base_charge": weight * 12,
+                "fuel_surcharge": 0, "gst_amount": 0, "total_amount": weight * 12,
+            }])
+            assert ingest.json()["accepted"] == 1, ingest.text
+
+        # Within one workspace an ID is still unique.
+        assert (await api.post("/carriers", headers=first, json={
+            "id": "CAR-SHARED", "name": "Copy", "carrier_code": "CPY",
+        })).status_code == 409
+        again = await api.post("/freight-bills", headers=first, json={
+            "id": "FB-SHARED", "carrier_name": "Konkan Roadways", "bill_number": "KRW/2", "bill_date": "2025-06-04",
+            "lane": "DEL-BOM", "billed_weight_kg": 10, "rate_per_kg": 12, "base_charge": 120,
+            "fuel_surcharge": 0, "gst_amount": 0, "total_amount": 120,
+        })
+        assert again.status_code == 409 and "already in use" in again.json()["detail"]
+
+        # Each workspace sees and audits only its own record.
+        shipments = {
+            name: (await api.get("/shipments/SHP-SHARED", headers=headers)).json()
+            for name, headers in (("first", first), ("second", second))
+        }
+        assert shipments["first"]["delivered_weight_kg"] == 500
+        assert shipments["second"]["delivered_weight_kg"] == 900
+        async with AsyncSessionLocal() as db:
+            bill = {"lane": "DEL-BOM", "shipment_reference": "SHP-SHARED"}
+            ctx_first = await load_audit_context(db, api.workspace, "FB-SHARED", bill, "CAR-SHARED")
+            ctx_second = await load_audit_context(db, other_workspace, "FB-SHARED", bill, "CAR-SHARED")
+        assert [b["actual_weight_kg"] for b in ctx_first.bols] == [500]
+        assert [b["actual_weight_kg"] for b in ctx_second.bols] == [900]
+        assert ctx_first.contracts and ctx_second.contracts
+
+        # Deleting in one workspace leaves the other's records alone.
+        assert (await api.delete("/freight-bills/FB-SHARED", headers=first)).status_code == 204
+        assert (await api.get("/freight-bills/FB-SHARED", headers=second)).status_code == 200
+        audit = (await api.get("/freight-bills/FB-SHARED/audit", headers=second)).json()
+        assert [e["event"] for e in audit][:1] == ["bill_ingested"]
+    finally:
+        async with AsyncSessionLocal() as db:
+            for model in (m.AuditLog, m.FreightBill, m.BillOfLading, m.Shipment, m.CarrierContract, m.Carrier,
+                          m.UserSession, m.AppUser, m.Company):
+                await db.execute(delete(model).where(model.tenant_id == other_workspace))
+            await db.commit()

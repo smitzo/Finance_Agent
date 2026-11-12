@@ -55,9 +55,9 @@ def resolve_seed_path(arg_path: str | None = None) -> Path:
     raise FileNotFoundError(f"No seed file found. Expected one of: {expected}")
 
 
-async def _exists(db: AsyncSession, model, pk: str) -> bool:
-    result = await db.get(model, pk)
-    return result is not None
+async def _exists(db: AsyncSession, model, tenant_id: str, pk: str) -> bool:
+    result = await db.execute(select(model.id).where(model.tenant_id == tenant_id, model.id == pk))
+    return result.first() is not None
 
 
 async def _find_existing_bill_by_business_key(
@@ -106,7 +106,7 @@ async def load_seed(seed_path: Path | None = None, tenant_id: str | None = None)
     async with AsyncSessionLocal() as db:
         # Carriers
         for c in data.get("carriers", []):
-            if not await _exists(db, Carrier, c["id"]):
+            if not await _exists(db, Carrier, c.get("tenant_id", tenant_id), c["id"]):
                 db.add(Carrier(
                     tenant_id=c.get("tenant_id", tenant_id),
                     id=c["id"],
@@ -125,7 +125,7 @@ async def load_seed(seed_path: Path | None = None, tenant_id: str | None = None)
 
         # Contracts
         for cc in data.get("carrier_contracts", []):
-            if not await _exists(db, CarrierContract, cc["id"]):
+            if not await _exists(db, CarrierContract, cc.get("tenant_id", tenant_id), cc["id"]):
                 db.add(CarrierContract(
                     tenant_id=cc.get("tenant_id", tenant_id),
                     id=cc["id"],
@@ -144,7 +144,7 @@ async def load_seed(seed_path: Path | None = None, tenant_id: str | None = None)
 
         # Shipments
         for s in data.get("shipments", []):
-            if not await _exists(db, Shipment, s["id"]):
+            if not await _exists(db, Shipment, s.get("tenant_id", tenant_id), s["id"]):
                 db.add(Shipment(
                     tenant_id=s.get("tenant_id", tenant_id),
                     id=s["id"],
@@ -164,7 +164,7 @@ async def load_seed(seed_path: Path | None = None, tenant_id: str | None = None)
 
         # Bills of Lading
         for b in data.get("bills_of_lading", []):
-            if not await _exists(db, BillOfLading, b["id"]):
+            if not await _exists(db, BillOfLading, b.get("tenant_id", tenant_id), b["id"]):
                 db.add(BillOfLading(
                     tenant_id=b.get("tenant_id", tenant_id),
                     id=b["id"],
@@ -181,7 +181,7 @@ async def load_seed(seed_path: Path | None = None, tenant_id: str | None = None)
 
         # Freight Bills
         for fb in data.get("freight_bills", []):
-            if await _exists(db, FreightBill, fb["id"]):
+            if await _exists(db, FreightBill, fb.get("tenant_id", tenant_id), fb["id"]):
                 print(f"  ~ FreightBill {fb['id']} already exists, skipping")
                 continue
 

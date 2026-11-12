@@ -98,6 +98,11 @@ async def _count(db: AsyncSession, model, *conditions) -> int:
     return (await db.execute(select(func.count()).select_from(model).where(*conditions))).scalar_one()
 
 
+async def _id_taken(db: AsyncSession, model, tenant_id: str, record_id: str) -> bool:
+    """Record IDs are unique per workspace; other workspaces may reuse them."""
+    return bool(await _count(db, model, model.tenant_id == tenant_id, model.id == record_id))
+
+
 # ── Carriers ─────────────────────────────────────────────────────────────────
 
 class CarrierIn(BaseModel):
@@ -210,7 +215,7 @@ async def create_carrier(
     if await _count(db, Carrier, Carrier.tenant_id == tenant_id, Carrier.carrier_code == payload.carrier_code):
         raise HTTPException(status_code=409, detail=f"Carrier code {payload.carrier_code} is already in use")
     carrier_id = payload.id or f"CAR-{payload.carrier_code}"
-    if await db.get(Carrier, carrier_id):
+    if await _id_taken(db, Carrier, tenant_id, carrier_id):
         if payload.id:
             raise HTTPException(status_code=409, detail=f"Carrier ID {carrier_id} already exists")
         carrier_id = _new_id("CAR")
@@ -367,7 +372,9 @@ async def _tenant_contract(db: AsyncSession, tenant_id: str, contract_id: str) -
 
 
 async def _contract_out(db: AsyncSession, cc: CarrierContract) -> dict:
-    name = (await db.execute(select(Carrier.name).where(Carrier.id == cc.carrier_id))).scalar()
+    name = (await db.execute(select(Carrier.name).where(
+        Carrier.tenant_id == cc.tenant_id, Carrier.id == cc.carrier_id,
+    ))).scalar()
     return contract_row(cc, name)
 
 
@@ -394,7 +401,9 @@ async def list_contracts(
             Carrier.name.ilike(like),
             cast(CarrierContract.rate_card, Text).ilike(like),  # lane codes
         ))
-    base = select(CarrierContract, Carrier.name).join(Carrier, Carrier.id == CarrierContract.carrier_id).where(*conditions)
+    base = select(CarrierContract, Carrier.name).join(Carrier, and_(
+        Carrier.tenant_id == CarrierContract.tenant_id, Carrier.id == CarrierContract.carrier_id,
+    )).where(*conditions)
     total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     rows = (await db.execute(
         base.order_by(Carrier.name.asc(), CarrierContract.effective_date.desc(), CarrierContract.id.asc())
@@ -412,7 +421,7 @@ async def create_contract(
     tenant_id = user.tenant_id
     await _tenant_carrier(db, tenant_id, payload.carrier_id)
     contract_id = payload.id or _new_id("CC")
-    if await db.get(CarrierContract, contract_id):
+    if await _id_taken(db, CarrierContract, tenant_id, contract_id):
         raise HTTPException(status_code=409, detail=f"Contract ID {contract_id} already exists")
     data = payload.model_dump(exclude={"id"})
     data["rate_card"] = [row.model_dump(exclude_none=True) for row in payload.rate_card]
@@ -559,7 +568,7 @@ def _shipment_query(tenant_id: str):
     )
     return (
         select(Shipment, Carrier.name, bols.c.n, bols.c.kg, bills.c.kg, bills.c.n)
-        .outerjoin(Carrier, Carrier.id == Shipment.carrier_id)
+        .outerjoin(Carrier, and_(Carrier.tenant_id == Shipment.tenant_id, Carrier.id == Shipment.carrier_id))
         .outerjoin(bols, bols.c.sid == Shipment.id)
         .outerjoin(bills, bills.c.sid == Shipment.id)
         .where(Shipment.tenant_id == tenant_id)
@@ -637,13 +646,13 @@ async def create_shipment(
     tenant_id = user.tenant_id
     await _check_shipment_refs(db, tenant_id, payload.carrier_id, payload.contract_id)
     shipment_id = payload.id or _new_id("SHP")
-    if await db.get(Shipment, shipment_id):
+    if await _id_taken(db, Shipment, tenant_id, shipment_id):
         raise HTTPException(status_code=409, detail=f"Shipment ID {shipment_id} already exists")
     db.add(Shipment(id=shipment_id, tenant_id=tenant_id, **payload.model_dump(exclude={"id", "bols"})))
     await db.flush()
     for index, bol in enumerate(payload.bols, start=1):
         bol_id = bol.id or f"{shipment_id}-BOL-{index}"
-        if await db.get(BillOfLading, bol_id):
+        if await _id_taken(db, BillOfLading, tenant_id, bol_id):
             raise HTTPException(status_code=409, detail=f"BOL ID {bol_id} already exists")
         db.add(BillOfLading(id=bol_id, tenant_id=tenant_id, shipment_id=shipment_id, **bol.model_dump(exclude={"id"})))
     await db.commit()
@@ -711,7 +720,7 @@ async def add_bol(
     tenant_id = user.tenant_id
     await _tenant_shipment(db, tenant_id, shipment_id)
     bol_id = payload.id or _new_id(f"{shipment_id}-BOL")
-    if await db.get(BillOfLading, bol_id):
+    if await _id_taken(db, BillOfLading, tenant_id, bol_id):
         raise HTTPException(status_code=409, detail=f"BOL ID {bol_id} already exists")
     bol = BillOfLading(id=bol_id, tenant_id=tenant_id, shipment_id=shipment_id, **payload.model_dump(exclude={"id"}))
     db.add(bol)
