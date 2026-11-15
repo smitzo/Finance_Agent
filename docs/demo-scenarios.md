@@ -51,13 +51,7 @@ Agent findings are merged into this evidence after processing, preserving both t
 
 ## Loading the demo
 
-Use the demo workspace:
-
-```text
-Tenant:   demo
-Username: demo
-Password: demo
-```
+Sign in with email `demo` and password `demo`. The demo workspace is filled with this dataset on first sign-in.
 
 Then choose **Use demo data** in the overview, or call:
 

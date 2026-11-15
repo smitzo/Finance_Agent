@@ -214,7 +214,7 @@ function FailedList({ state, onChanged }: { state: PageState; onChanged: () => v
             header: "",
             align: "right",
             render: (row) =>
-              can("bills:write") ? (
+              can("bills:reaudit") ? (
                 <Button size="sm" variant="secondary" loading={busy === row.id} icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={(event) => { event.stopPropagation(); void reaudit(row); }}>Re-audit</Button>
               ) : null,
           },

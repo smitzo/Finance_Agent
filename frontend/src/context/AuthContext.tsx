@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, configureApi } from "../lib/api";
 import { can, type Permission } from "../lib/permissions";
-import type { AuthResponse, Session } from "../types";
+import type { AuthResponse, Session, SignupInput } from "../types";
 
 const STORAGE_KEY = "freightflow-session";
 
@@ -9,8 +9,10 @@ type AuthContextValue = {
   session: Session | null;
   /** Message shown on the sign-in screen after an expired or revoked session. */
   notice: string | null;
-  signIn: (tenantId: string, username: string, password: string) => Promise<void>;
-  signUp: (input: { workspace_id: string; company_name: string; display_name: string; email: string; username: string; password: string }) => Promise<void>;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (input: SignupInput) => Promise<void>;
+  /** Completes single sign-on with the one-time ticket from the provider redirect. */
+  completeSso: (ticket: string) => Promise<void>;
   signOut: () => Promise<void>;
   can: (permission: Permission) => boolean;
   clearNotice: () => void;
@@ -31,11 +33,11 @@ function readStored(): Session | null {
   }
 }
 
-function toSession(response: AuthResponse, tenantId: string): Session {
+function toSession(response: AuthResponse): Session {
   return {
     token: response.token,
     expiresAt: response.expires_at,
-    tenantId: response.user.tenant_id || tenantId,
+    tenantId: response.user.tenant_id,
     user: response.user,
   };
 }
@@ -80,15 +82,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       session,
       notice,
-      signIn: async (tenantId, username, password) => {
-        const response = await api.login(tenantId.trim(), username.trim(), password);
+      signIn: async (email, password) => {
+        const response = await api.login(email.trim(), password);
         setNotice(null);
-        persist(toSession(response, tenantId.trim()));
+        persist(toSession(response));
       },
       signUp: async (input) => {
         const response = await api.signup(input);
         setNotice(null);
-        persist(toSession(response, input.workspace_id));
+        persist(toSession(response));
+      },
+      completeSso: async (ticket) => {
+        const response = await api.ssoExchange(ticket);
+        setNotice(null);
+        persist(toSession(response));
+        window.location.hash = "#/overview";
       },
       signOut: async () => {
         try {

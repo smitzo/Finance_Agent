@@ -53,6 +53,22 @@ class Settings(BaseSettings):
     demo_username: str = "demo"
     demo_password: str = "demo"
 
+    # OpenID Connect single sign-on (optional; enabled when issuer and client ID are set).
+    # The redirect URI is this API's /auth/oidc/callback as the browser reaches it,
+    # e.g. https://app.example.com/api/auth/oidc/callback behind the bundled proxy.
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_redirect_uri: str = ""
+    oidc_provider_name: str = "SSO"
+    oidc_scopes: str = "openid email profile"
+    # Where the browser lands after SSO (the operator app's origin).
+    frontend_url: str = "http://127.0.0.1:3000"
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_redirect_uri)
+
     # OpenAI model path (optional). Without a key, deterministic fallbacks run.
     openai_api_key: str = ""
     llm_openai_model: str = "gpt-5.4-mini"

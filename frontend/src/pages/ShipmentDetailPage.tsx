@@ -78,7 +78,7 @@ export function ShipmentDetailPage({ shipmentId }: { shipmentId: string }) {
         actions={
           <>
             {can("bills:write") ? <LinkButton variant="secondary" href={href("intake", { shipment: shipment.id })} icon={<FileInput className="h-4 w-4" />}>Add invoice</LinkButton> : null}
-            {can("records:write") ? <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>Edit</Button> : null}
+            {can("shipments:write") ? <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>Edit</Button> : null}
             {can("records:delete") ? <Button variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDeleting({ kind: "shipment" })}>Delete</Button> : null}
           </>
         }
@@ -90,7 +90,7 @@ export function ShipmentDetailPage({ shipmentId }: { shipmentId: string }) {
             <CardHeader
               title="Bills of lading"
               description="Delivered weights the audit compares invoices against."
-              actions={can("records:write") ? <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setBolEditing("new")}>Add BOL</Button> : null}
+              actions={can("shipments:write") ? <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setBolEditing("new")}>Add BOL</Button> : null}
             />
             <DataTable
               minWidth={480}
@@ -107,7 +107,7 @@ export function ShipmentDetailPage({ shipmentId }: { shipmentId: string }) {
                   align: "right",
                   render: (row) => (
                     <div className="flex justify-end gap-1">
-                      {can("records:write") ? <Button size="icon" variant="ghost" aria-label={`Edit ${row.id}`} onClick={() => setBolEditing(row)}><Pencil className="h-4 w-4" /></Button> : null}
+                      {can("shipments:write") ? <Button size="icon" variant="ghost" aria-label={`Edit ${row.id}`} onClick={() => setBolEditing(row)}><Pencil className="h-4 w-4" /></Button> : null}
                       {can("records:delete") ? <Button size="icon" variant="ghost" aria-label={`Delete ${row.id}`} onClick={() => setDeleting({ kind: "bol", bol: row })}><Trash2 className="h-4 w-4 text-rose-600" /></Button> : null}
                     </div>
                   ),

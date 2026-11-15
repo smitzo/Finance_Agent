@@ -86,11 +86,19 @@ Row-level security is the best next defense-in-depth step for a shared-database 
 
 ## Authentication strategy
 
-Workspaces own their accounts. Sign-up creates the company profile and first admin; admins invite viewers, reviewers and admins. Passwords are PBKDF2-SHA256 with 600,000 iterations. Sign-in issues an opaque random token valid for 12 hours; only its SHA-256 is stored, so a database read does not yield usable sessions, and logout, deactivation or a password reset revokes sessions server-side. A session is bound to its tenant and every route takes the tenant from the identity, so the `X-Tenant-ID` header can no longer select another workspace.
+Workspaces own their accounts. Sign-up creates the company profile and first workspace admin; admins invite viewers, users, managers and admins. People sign in with email and password alone: an email belongs to exactly one account (a case-insensitive unique index), so the workspace is resolved from the account rather than typed in. This makes an email unusable in a second workspace, the accepted cost of a single-field sign-in; a person in two companies uses two addresses. Passwords are PBKDF2-SHA256 with 600,000 iterations. Sign-in issues an opaque random token valid for 12 hours; only its SHA-256 is stored, so a database read does not yield usable sessions, and logout, deactivation or a password reset revokes sessions server-side. A session is bound to its tenant and every route takes the tenant from the identity, so the `X-Tenant-ID` header can no longer select another workspace.
 
 Opaque sessions were chosen over signed JWTs because revocation and live role changes matter more here than avoiding one indexed lookup per request. HTTP Basic is accepted only for the environment bootstrap identities (local development and seeding scripts), so the deliberately slow password hash runs once per sign-in rather than once per request. Bootstrap identities can be disabled with `BOOTSTRAP_AUTH_ENABLED=false`.
 
-Production alternatives remain OIDC/OAuth2 with an identity provider, MFA and service accounts; the role model (`viewer < reviewer < admin`) and reviewer attribution in audit events would carry over.
+Roles are `viewer < user < manager < admin`. Users enter work (invoices, shipments, BOLs, corrections); managers make the decisions that change what is paid or what it is checked against (reviews, re-audits, dispute outcomes, carriers and contracts, master-data deletes); admins govern the workspace (team, company, sign-in policy, invoice deletion). Splitting entry from decision keeps the person who keyed an invoice from approving it on their own. Role checks live in the API; the UI mirrors them only to hide actions.
+
+## Single sign-on through OpenID Connect
+
+Any OpenID Connect provider can be configured per deployment. The authorization code flow with PKCE runs through the API; the ID token is verified locally against the provider's published keys (signature, issuer, audience, expiry, and a nonce bound to the login attempt), and only a verified email that belongs to an active account signs in, so the provider authenticates and FreightFlow still authorizes. Accounts are invited first, not created on first SSO sign-in, which keeps workspace membership an admin decision.
+
+The callback hands the browser a one-time, 60-second ticket that the app exchanges for a session, so session tokens never appear in URLs, history or proxy logs. Login state and tickets are stored as hashes and consumed with a conditional update, which makes them single-use.
+
+MFA is delegated to the identity provider rather than built in. A workspace admin can require SSO, which turns off password sign-in for everyone except workspace admins; admins keep it as a fallback so a provider outage or email mismatch cannot lock a workspace out. Service accounts for ERP integrations remain future work.
 
 ## JSON evidence and rate cards
 

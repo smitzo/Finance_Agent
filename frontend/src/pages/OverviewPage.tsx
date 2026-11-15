@@ -234,7 +234,7 @@ function SetupChecklist({ setup, bills }: { setup: OverviewData["setup"]; bills:
           );
         })}
       </div>
-      {!can("records:write") ? <p className="px-5 py-3 text-xs text-slate-500">Ask a reviewer or admin to complete the remaining steps.</p> : null}
+      {!can("records:write") ? <p className="px-5 py-3 text-xs text-slate-500">Ask a manager or workspace admin to complete the remaining steps.</p> : null}
     </Card>
   );
 }

@@ -62,7 +62,13 @@ export function App() {
   }
 
   if (!session) {
-    return <AuthScreen initialMode={section === "signup" ? "signup" : section === "signin" ? "signin" : null} />;
+    return (
+      <AuthScreen
+        initialMode={section === "signup" ? "signup" : section === "signin" || section === "sso" ? "signin" : null}
+        ssoTicket={section === "sso" ? route.params.get("ticket") : null}
+        ssoError={section === "signin" ? route.params.get("sso_error") : null}
+      />
+    );
   }
 
   const guard = (permission: Permission, element: ReactElement) => (can(permission) ? element : <Forbidden />);

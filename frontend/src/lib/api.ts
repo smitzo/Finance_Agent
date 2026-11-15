@@ -23,6 +23,8 @@ import type {
   ReviewDecision,
   Session,
   SessionProfile,
+  SignupInput,
+  SsoConfig,
   Shipment,
   ShipmentDetail,
   ShipmentInput,
@@ -31,7 +33,7 @@ import type {
   UserPatch,
 } from "../types";
 
-const API_BASE = import.meta.env.VITE_API_BASE || "/api";
+export const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
 export class ApiError extends Error {
   status: number;
@@ -152,15 +154,12 @@ export type BillQuery = {
 
 export const api = {
   // Auth
-  login: (tenantId: string, username: string, password: string) =>
-    request<AuthResponse>("/auth/login", {
-      method: "POST",
-      auth: false,
-      tenantId,
-      body: { tenant_id: tenantId, username, password },
-    }),
-  signup: (input: { workspace_id: string; company_name: string; display_name: string; email: string; username: string; password: string }) =>
-    request<AuthResponse>("/auth/signup", { method: "POST", auth: false, tenantId: input.workspace_id, body: input }),
+  login: (email: string, password: string) =>
+    request<AuthResponse>("/auth/login", { method: "POST", auth: false, body: { email, password } }),
+  signup: (input: SignupInput) => request<AuthResponse>("/auth/signup", { method: "POST", auth: false, body: input }),
+  ssoConfig: () => request<SsoConfig>("/auth/oidc/config", { auth: false }),
+  ssoExchange: (ticket: string) =>
+    request<AuthResponse>("/auth/oidc/exchange", { method: "POST", auth: false, body: { ticket } }),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
   session: () => request<SessionProfile>("/session"),
 

@@ -1,4 +1,4 @@
-import { Building2, Database, Handshake, Network, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { Building2, Database, Handshake, KeyRound, Network, Pencil, Plus, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -26,6 +26,7 @@ export function SettingsPage({ params }: { params?: URLSearchParams }) {
     { id: "profile", label: "My profile", icon: <UserRound className="h-4 w-4" /> },
     { id: "company", label: "Company", icon: <Building2 className="h-4 w-4" /> },
     { id: "partners", label: "CA partners", icon: <Handshake className="h-4 w-4" /> },
+    ...(can("settings:manage") ? [{ id: "signin", label: "Sign-in", icon: <KeyRound className="h-4 w-4" /> }] : []),
     ...(can("workspace:admin") ? [{ id: "data", label: "Workspace data", icon: <Database className="h-4 w-4" /> }] : []),
   ];
   const initial = params?.get("tab");
@@ -39,6 +40,7 @@ export function SettingsPage({ params }: { params?: URLSearchParams }) {
       {tab === "profile" ? <ProfileTab /> : null}
       {tab === "company" ? <CompanyTab /> : null}
       {tab === "partners" ? <PartnersTab /> : null}
+      {tab === "signin" ? <SignInTab /> : null}
       {tab === "data" ? <DataTab /> : null}
     </>
   );
@@ -56,14 +58,79 @@ function ProfileTab() {
         <DescriptionList
           columns={3}
           items={[
-            ["Username", user.username],
+            ["Email", user.email || user.username],
             ["Role", roleLabels[user.role] ?? user.role],
-            ["Workspace ID", session.tenantId],
+            ["Workspace", profile.data?.company_name ? `${profile.data.company_name} (${session.tenantId})` : session.tenantId],
             ["Session expires", formatDateTime(session.expiresAt)],
             ["Account type", profile.data?.is_demo ? "Demo workspace" : "Standard"],
           ]}
         />
         <p className="mt-5 text-xs text-slate-500 dark:text-zinc-400">To change your name, email or password, ask a workspace admin to update your account on the Team page.</p>
+      </CardBody>
+    </Card>
+  );
+}
+
+function SignInTab() {
+  const { showToast } = useToast();
+  const state = useAsync(async () => ({ sso: await api.ssoConfig(), company: await api.company() }), []);
+  const [busy, setBusy] = useState(false);
+
+  async function setRequired(required: boolean) {
+    const company = state.data?.company;
+    if (!company) return;
+    setBusy(true);
+    try {
+      await api.saveCompany({
+        legal_name: company.legal_name, display_name: company.display_name, gstin: company.gstin,
+        country: company.country, timezone: company.timezone, billing_email: company.billing_email,
+        ca_partner_firm_id: company.ca_partner_firm?.id ?? null, sso_required: required,
+      });
+      showToast(required ? "Members now sign in with single sign-on." : "Password sign-in is allowed again.", "success");
+      void state.reload();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not update the sign-in policy.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (state.loading && !state.data) return <Card><CardBody><LoadingBlock rows={3} /></CardBody></Card>;
+  if (state.error) return <Card><ErrorState message={state.error} onRetry={state.reload} /></Card>;
+  const sso = state.data?.sso;
+  const company = state.data?.company;
+  const required = Boolean(company?.sso_required);
+  return (
+    <Card>
+      <CardHeader title="How members sign in" description="Everyone signs in with their work email. Single sign-on lets your identity provider (and its MFA policy) decide who gets in." />
+      <CardBody className="grid gap-5">
+        <DescriptionList
+          columns={2}
+          items={[
+            ["Single sign-on", sso?.enabled ? <Badge tone="good">{sso.provider_name} connected</Badge> : <Badge tone="neutral">Not configured</Badge>],
+            ["Password sign-in", required ? <Badge tone="neutral">Workspace admins only</Badge> : <Badge tone="good">Allowed</Badge>],
+          ]}
+        />
+        {!sso?.enabled ? (
+          <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600 dark:bg-white/5 dark:text-zinc-300">
+            Single sign-on is set up by whoever runs this deployment: an OpenID Connect app (Google Workspace, Microsoft Entra ID, Okta, Keycloak and others) configured with <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code> and <code>OIDC_REDIRECT_URI</code>.
+          </p>
+        ) : !company ? (
+          <p className="text-sm text-slate-500">Save the company profile first.</p>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4 dark:border-white/10">
+            <div className="flex items-start gap-3">
+              <ShieldCheck className="mt-0.5 h-5 w-5 text-emerald-700 dark:text-[#d8ff5f]" />
+              <div>
+                <p className="font-semibold">Require single sign-on</p>
+                <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">Members must use {sso.provider_name}; their passwords stop working. Workspace admins keep password sign-in as a fallback. Emails at the provider must match FreightFlow accounts.</p>
+              </div>
+            </div>
+            <Button variant={required ? "secondary" : "primary"} loading={busy} onClick={() => void setRequired(!required)}>
+              {required ? "Allow passwords again" : "Require SSO"}
+            </Button>
+          </div>
+        )}
       </CardBody>
     </Card>
   );

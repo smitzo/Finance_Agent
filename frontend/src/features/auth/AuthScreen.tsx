@@ -1,24 +1,28 @@
 import { ArrowRight, BarChart3, Building2, Check, CheckCircle2, FileSearch, KeyRound, Play, ShieldCheck, Sparkles, Truck, UserPlus, Zap } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button, focusRing } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Drawer } from "../../components/ui/Overlay";
 import { useAuth } from "../../context/AuthContext";
+import { API_BASE, api } from "../../lib/api";
+import type { SsoConfig } from "../../types";
 
 type Mode = "signin" | "signup";
 
 const proof = ["Contract-aware validation", "Human-in-the-loop controls", "Every decision traceable"];
 
-/** Bootstrap sign-ins are listed only in Vite dev mode or local builds that opt in. */
-const SHOW_DEV_ACCOUNTS = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEV_ACCOUNTS === "true";
+/** The demo/demo login is advertised in Vite dev mode and in builds that opt in. */
+const SHOW_DEMO_LOGIN = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEV_ACCOUNTS === "true";
 
-const localAccounts = [
-  { tenant: "default", user: "admin", password: "admin", note: "Local admin" },
-  { tenant: "acme", user: "admin", password: "admin", note: "Realistic dataset" },
-  { tenant: "demo", user: "demo", password: "demo", note: "Demo workspace" },
-];
-
-export function AuthScreen({ initialMode = null }: { initialMode?: Mode | null }) {
+export function AuthScreen({
+  initialMode = null,
+  ssoTicket = null,
+  ssoError = null,
+}: {
+  initialMode?: Mode | null;
+  ssoTicket?: string | null;
+  ssoError?: string | null;
+}) {
   const { notice } = useAuth();
   const [mode, setMode] = useState<Mode | null>(initialMode ?? (notice ? "signin" : null));
 
@@ -141,8 +145,8 @@ export function AuthScreen({ initialMode = null }: { initialMode?: Mode | null }
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-3 sm:flex-row"><span>© 2026 FreightFlow AI</span><span>Auditable automation for freight finance</span></div>
       </footer>
 
-      <Drawer open={mode === "signin"} onClose={close} width="md" eyebrow="Welcome back" title="Sign in to your workspace" description="Use your workspace ID and the account your admin created for you.">
-        <SignInForm onSwitch={() => setMode("signup")} />
+      <Drawer open={mode === "signin"} onClose={close} width="md" eyebrow="Welcome back" title="Sign in to FreightFlow" description="Use your work email. We open the workspace your account belongs to.">
+        <SignInForm onSwitch={() => setMode("signup")} ssoTicket={ssoTicket} ssoError={ssoError} />
       </Drawer>
       <Drawer open={mode === "signup"} onClose={close} width="md" eyebrow="New workspace" title="Create your FreightFlow workspace" description="You become the workspace admin and can invite your team afterwards.">
         <SignUpForm onSwitch={() => setMode("signin")} />
@@ -156,21 +160,45 @@ function FormError({ message }: { message: string | null }) {
   return <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">{message}</p>;
 }
 
-function SignInForm({ onSwitch }: { onSwitch: () => void }) {
-  const { signIn, notice, clearNotice } = useAuth();
-  const [tenantId, setTenantId] = useState(() => localStorage.getItem("freightflow-last-tenant") ?? "default");
-  const [username, setUsername] = useState("");
+const SSO_ERRORS: Record<string, string> = {
+  no_account: "No active FreightFlow account uses that email. Ask your workspace admin to invite you.",
+  email_not_verified: "Your identity provider did not confirm your email address.",
+  cancelled: "Single sign-on was cancelled.",
+  expired: "That sign-in attempt expired. Please try again.",
+  provider_unavailable: "Your identity provider could not be reached. Please try again.",
+};
+
+function SignInForm({ onSwitch, ssoTicket, ssoError }: { onSwitch: () => void; ssoTicket: string | null; ssoError: string | null }) {
+  const { signIn, completeSso, notice, clearNotice } = useAuth();
+  const [email, setEmail] = useState(() => localStorage.getItem("freightflow-last-email") ?? "");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(ssoError ? SSO_ERRORS[ssoError] ?? "Single sign-on failed. Please try again." : null);
   const [busy, setBusy] = useState(false);
+  const [sso, setSso] = useState<SsoConfig | null>(null);
+  const exchanging = useRef(false);
+
+  useEffect(() => {
+    api.ssoConfig().then(setSso).catch(() => setSso(null));
+  }, []);
+
+  useEffect(() => {
+    if (!ssoTicket || exchanging.current) return;
+    exchanging.current = true;
+    setBusy(true);
+    completeSso(ssoTicket).catch((err) => {
+      setError(err instanceof Error ? err.message : "Single sign-on failed.");
+      window.history.replaceState(null, "", `${window.location.pathname}#/signin`);
+      setBusy(false);
+    });
+  }, [ssoTicket, completeSso]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await signIn(tenantId, username, password);
-      localStorage.setItem("freightflow-last-tenant", tenantId.trim());
+      await signIn(email, password);
+      if (email.includes("@")) localStorage.setItem("freightflow-last-email", email.trim());
       window.location.hash = "#/overview";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed.");
@@ -178,6 +206,10 @@ function SignInForm({ onSwitch }: { onSwitch: () => void }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (ssoTicket && busy) {
+    return <p className="text-sm text-slate-500 dark:text-zinc-400" role="status">Signing you in…</p>;
   }
 
   return (
@@ -188,9 +220,16 @@ function SignInForm({ onSwitch }: { onSwitch: () => void }) {
           <button onClick={clearNotice} className="text-xs underline">Dismiss</button>
         </p>
       ) : null}
+      {sso?.enabled ? (
+        <div className="grid gap-4">
+          <a href={`${API_BASE}/auth/oidc/start`} className={`inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-6 text-sm font-semibold text-slate-900 transition hover:bg-slate-50 dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/10 ${focusRing}`}>
+            <ShieldCheck className="h-4 w-4" /> Continue with {sso.provider_name}
+          </a>
+          <div className="flex items-center gap-3 text-xs text-slate-400"><span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />or use your password<span className="h-px flex-1 bg-slate-200 dark:bg-white/10" /></div>
+        </div>
+      ) : null}
       <form className="grid gap-4" onSubmit={submit}>
-        <Input label="Workspace ID" required autoComplete="organization" value={tenantId} onChange={(event) => setTenantId(event.target.value)} />
-        <Input label="Username" required autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
+        <Input label="Email" required autoComplete="username" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" />
         <Input label="Password" required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
         <FormError message={error} />
         <Button type="submit" size="lg" loading={busy} icon={<KeyRound className="h-4 w-4" />}>Sign in</Button>
@@ -198,27 +237,21 @@ function SignInForm({ onSwitch }: { onSwitch: () => void }) {
       <p className="text-sm text-slate-500 dark:text-zinc-400">
         New to FreightFlow? <button onClick={onSwitch} className="font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">Create a workspace</button>
       </p>
-      {SHOW_DEV_ACCOUNTS ? (
-        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">
-          <p className="font-semibold text-slate-800 dark:text-white">Local development accounts</p>
-          <div className="mt-3 grid gap-1.5">
-            {localAccounts.map((account) => (
-              <button
-                key={account.tenant}
-                type="button"
-                onClick={() => {
-                  setTenantId(account.tenant);
-                  setUsername(account.user);
-                  setPassword(account.password);
-                }}
-                className="flex items-center justify-between rounded-lg px-2 py-1.5 text-left hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:hover:bg-white/10"
-              >
-                <span><code>{account.tenant}</code> · <code>{account.user}</code> / <code>{account.password}</code></span>
-                <span className="text-slate-400">{account.note}</span>
-              </button>
-            ))}
-          </div>
-        </div>
+      {SHOW_DEMO_LOGIN ? (
+        <button
+          type="button"
+          onClick={() => {
+            setEmail("demo");
+            setPassword("demo");
+          }}
+          className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left text-xs text-slate-600 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300 dark:hover:bg-white/10"
+        >
+          <span>
+            <span className="block font-semibold text-slate-800 dark:text-white">Demo login</span>
+            Email <code>demo</code> · password <code>demo</code> opens the demo workspace with sample data as workspace admin.
+          </span>
+          <span className="shrink-0 font-semibold text-emerald-700 dark:text-[#d8ff5f]">Fill in</span>
+        </button>
       ) : null}
     </div>
   );
@@ -226,24 +259,23 @@ function SignInForm({ onSwitch }: { onSwitch: () => void }) {
 
 function SignUpForm({ onSwitch }: { onSwitch: () => void }) {
   const { signUp } = useAuth();
-  const [form, setForm] = useState({ workspace_id: "", company_name: "", display_name: "", email: "", username: "", password: "", confirm: "" });
+  const [form, setForm] = useState({ company_name: "", display_name: "", email: "", password: "", confirm: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
-  const workspaceError = form.workspace_id && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(form.workspace_id) ? "Letters, numbers, - and _ only (start with a letter or number)." : null;
   const passwordError = form.password && form.password.length < 8 ? "Use at least 8 characters." : null;
   const confirmError = form.confirm && form.confirm !== form.password ? "Passwords do not match." : null;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (workspaceError || passwordError || confirmError) return;
+    if (passwordError || confirmError) return;
     setBusy(true);
     setError(null);
     try {
       const { confirm: _confirm, ...payload } = form;
-      await signUp({ ...payload, workspace_id: payload.workspace_id.trim().toLowerCase() });
-      localStorage.setItem("freightflow-last-tenant", payload.workspace_id.trim().toLowerCase());
+      await signUp(payload);
+      localStorage.setItem("freightflow-last-email", payload.email.trim());
       window.location.hash = "#/overview";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the workspace.");
@@ -255,15 +287,13 @@ function SignUpForm({ onSwitch }: { onSwitch: () => void }) {
   return (
     <form className="grid gap-4" onSubmit={submit}>
       <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 p-4 text-sm text-emerald-900 dark:bg-emerald-400/10 dark:text-emerald-100">
-        <Building2 className="h-5 w-5 shrink-0" /> Your company profile and admin account are created together.
+        <Building2 className="h-5 w-5 shrink-0" /> Your company workspace and admin account are created together. You sign in with your email from then on.
       </div>
       <Input label="Company name" required value={form.company_name} onChange={(event) => update("company_name", event.target.value)} placeholder="Acme Industries Pvt Ltd" />
-      <Input label="Workspace ID" required value={form.workspace_id} onChange={(event) => update("workspace_id", event.target.value)} error={workspaceError} hint="Used when signing in, e.g. acme-india." placeholder="acme-india" />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Input label="Your name" required value={form.display_name} onChange={(event) => update("display_name", event.target.value)} />
-        <Input label="Work email" required type="email" value={form.email} onChange={(event) => update("email", event.target.value)} />
+        <Input label="Your name" required autoComplete="name" value={form.display_name} onChange={(event) => update("display_name", event.target.value)} />
+        <Input label="Work email" required type="email" autoComplete="email" value={form.email} onChange={(event) => update("email", event.target.value)} />
       </div>
-      <Input label="Username" required autoComplete="username" value={form.username} onChange={(event) => update("username", event.target.value)} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Input label="Password" required type="password" autoComplete="new-password" value={form.password} onChange={(event) => update("password", event.target.value)} error={passwordError} />
         <Input label="Confirm password" required type="password" autoComplete="new-password" value={form.confirm} onChange={(event) => update("confirm", event.target.value)} error={confirmError} />

@@ -11,7 +11,8 @@ from app.auth import (
     hash_token,
     require_admin,
     require_current_user,
-    require_reviewer,
+    require_manager,
+    require_user,
     verify_password,
 )
 
@@ -79,18 +80,21 @@ async def test_basic_bootstrap_admin_uses_tenant_header() -> None:
 @pytest.mark.asyncio
 async def test_role_dependencies() -> None:
     viewer = AuthenticatedUser(username="v", role="viewer", tenant_id="acme")
-    reviewer = AuthenticatedUser(username="r", role="reviewer", tenant_id="acme")
+    user = AuthenticatedUser(username="u", role="user", tenant_id="acme")
+    manager = AuthenticatedUser(username="m", role="manager", tenant_id="acme")
     admin = AuthenticatedUser(username="a", role="admin", tenant_id="acme")
+    legacy = AuthenticatedUser(username="r", role="reviewer", tenant_id="acme")  # unknown roles get nothing
 
     for dependency, allowed, denied in (
-        (require_reviewer, [reviewer, admin], [viewer]),
-        (require_admin, [admin], [viewer, reviewer]),
+        (require_user, [user, manager, admin], [viewer, legacy]),
+        (require_manager, [manager, admin], [viewer, user, legacy]),
+        (require_admin, [admin], [viewer, user, manager, legacy]),
     ):
-        for user in allowed:
-            assert await dependency(user) is user
-        for user in denied:
+        for identity in allowed:
+            assert await dependency(identity) is identity
+        for identity in denied:
             with pytest.raises(HTTPException) as exc:
-                await dependency(user)
+                await dependency(identity)
             assert exc.value.status_code == 403
 
 
@@ -99,3 +103,18 @@ def test_legacy_dashboard_is_gone() -> None:
 
     paths = {getattr(route, "path", "") for route in app.routes}
     assert not any(path.startswith("/dashboard") for path in paths)
+
+
+def test_demo_sign_in_opens_the_demo_workspace_as_admin(monkeypatch) -> None:
+    from app import auth
+
+    demo = auth.bootstrap_sign_in("demo", "demo")
+    assert demo is not None and demo.tenant_id == auth.settings.demo_tenant_id
+    assert demo.role == "admin" and demo.is_demo
+    assert auth.bootstrap_sign_in("demo", "wrong") is None
+    # The bootstrap admin is for scripts (HTTP Basic), not app sign-in.
+    assert auth.bootstrap_sign_in("admin", "admin") is None
+    assert auth.bootstrap_sign_in("someone@example.com", "demo") is None
+
+    monkeypatch.setattr(auth.settings, "bootstrap_auth_enabled", False)
+    assert auth.bootstrap_sign_in("demo", "demo") is None
