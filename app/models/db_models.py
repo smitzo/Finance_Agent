@@ -11,6 +11,7 @@ from sqlalchemy import (
     Column, String, Integer, Float, Boolean, DateTime, Text, JSON, Numeric,
     ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, Enum as SAEnum, UniqueConstraint, Index,
 )
+from sqlalchemy import func, text
 from sqlalchemy.orm import DeclarativeBase, relationship
 import enum
 
@@ -60,6 +61,8 @@ class Company(Base):
     billing_email = Column(String(200), nullable=False)
     status = Column(String(20), nullable=False, default="active", server_default="active")
     ca_partner_firm_id = Column(String, ForeignKey("partner_firms.id"), nullable=True)
+    # When true, members other than workspace admins must sign in through OpenID Connect.
+    sso_required = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     ca_partner_firm = relationship("PartnerFirm", back_populates="companies")
@@ -71,6 +74,8 @@ class AppUser(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "username", name="uq_app_users_tenant_username"),
         Index("ix_app_users_tenant_role", "tenant_id", "role"),
+        # People sign in with their email alone, so an email belongs to one account.
+        Index("uq_app_users_email_lower", func.lower(text("email")), unique=True),
     )
 
     id = Column(String, primary_key=True)
@@ -80,7 +85,7 @@ class AppUser(Base):
     display_name = Column(String(120), nullable=False)
     email = Column(String(200), nullable=False)
     password_hash = Column(String(255), nullable=False)
-    role = Column(String(30), nullable=False, default="reviewer", server_default="reviewer")  # viewer | reviewer | admin
+    role = Column(String(30), nullable=False, default="user", server_default="user")  # viewer | user | manager | admin
     status = Column(String(20), nullable=False, default="active", server_default="active")
     created_at = Column(DateTime, default=datetime.utcnow)
 
@@ -110,6 +115,22 @@ class UserSession(Base):
     expires_at = Column(DateTime, nullable=False)
     last_seen_at = Column(DateTime, nullable=True)
     revoked_at = Column(DateTime, nullable=True)
+
+
+class AuthHandoff(Base):
+    """Short-lived, single-use sign-in state: OIDC login state and SSO tickets.
+
+    Only a SHA-256 of the handed-out value is stored.
+    """
+
+    __tablename__ = "auth_handoffs"
+
+    value_hash = Column(String(64), primary_key=True)
+    kind = Column(String(20), nullable=False)          # oidc_state | sso_ticket
+    data = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    consumed_at = Column(DateTime, nullable=True)
 
 
 # Reference data (loaded from seed)

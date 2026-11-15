@@ -6,7 +6,7 @@ The repository contains a React operations UI, FastAPI API, Celery worker fleet,
 
 ## Product capabilities
 
-- Sign up a workspace, invite viewers, reviewers and admins, and sign in with expiring sessions bound to the workspace.
+- Sign up a workspace, invite viewers, users, managers and workspace admins, and sign in with email and password or single sign-on (any OpenID Connect provider); sessions expire and are bound to the workspace.
 - Maintain carriers, contracts with lane rate cards (per-kg or full-truckload, fuel-surcharge revisions, GST), shipments and their bills of lading.
 - Ingest one bill, a bulk JSON array or a CSV batch, with optional idempotency keys.
 - Check duplicates (including reformatted bill numbers), carrier identity, bill and contract dates, minimum weight and charge, rates, base charges, fuel surcharges, GST, delivered BOL weight against earlier bills, units, and totals. Any overcharge beyond rupee rounding is held; undercharges are warnings.
@@ -43,32 +43,29 @@ Open:
 
 ### Choose a workspace
 
-Create a workspace from the product UI (**Create a workspace**): you become its admin and can invite your team on the **Team** page. Sessions last 12 hours, are stored only as hashes, and are bound to their workspace; a session sent with another workspace's `X-Tenant-ID` is refused with `403`.
+**Demo login:** sign in with email `demo` and password `demo`. It opens the `demo` workspace (filled with demo data on first sign-in) as workspace admin, so every screen and action is available.
 
-For local development the stack also accepts environment identities (`BOOTSTRAP_AUTH_ENABLED=true`, the default). Local administrator, which acts on the workspace named in `X-Tenant-ID`:
+To use your own workspace, choose **Create a workspace** and enter your company name, your name, work email and a password. You become its workspace admin and invite people on the **Team** page. Everyone signs in with their email and password alone: an email belongs to one account, and the workspace comes from the account. Sessions last 12 hours, are stored only as hashes, and are bound to their workspace; a session sent with another workspace's `X-Tenant-ID` is refused with `403`.
 
-```text
-Tenant:   default
-Username: admin
-Password: admin
-```
+| Role | Can |
+|---|---|
+| Viewer | Read invoices, records and analytics |
+| User | Also enter invoices (form and import), shipments and BOLs, and correct held invoices |
+| Manager | Also decide exceptions, re-audit, resolve disputes and maintain carriers, contracts and shipments, including deletes |
+| Workspace admin | Also manage the team, company, partner firms and sign-in policy, delete invoices and run admin tools |
 
-Isolated demo workspace:
+The bootstrap identities exist for local development, demos and seeding scripts (`BOOTSTRAP_AUTH_ENABLED=true`, the default): `demo` / `demo` for the app, and `admin` / `admin` for scripts over HTTP Basic, acting on the workspace named in `X-Tenant-ID`. Set `BOOTSTRAP_AUTH_ENABLED=false` and change both passwords for any shared deployment. The demo-login hint on the sign-in screen appears in Vite dev mode and the Compose build (`VITE_SHOW_DEV_ACCOUNTS`), not in other frontend builds.
 
-```text
-Tenant:   demo
-Username: demo
-Password: demo
-```
+### Single sign-on
 
-The demo credentials are rejected outside tenant `demo`. Set `BOOTSTRAP_AUTH_ENABLED=false` and change both passwords for any shared deployment. The local Compose build lists these sign-ins on the sign-in screen (`VITE_SHOW_DEV_ACCOUNTS`); other frontend builds do not.
+Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URI` (and `OIDC_CLIENT_SECRET` for a confidential client) to enable **Continue with SSO** on the sign-in screen; see `.env.example`. Register the redirect URI `<app origin>/api/auth/oidc/callback` with your provider and set `FRONTEND_URL` to the app origin. Sign-in uses the authorization code flow with PKCE; the ID token's signature, issuer, audience, expiry and nonce are verified and only a verified email that belongs to an active account signs in. People are invited on the **Team** page as usual and then use either method. A workspace admin can require SSO under **Settings → Sign-in**; members' passwords then stop working, while workspace admins keep password sign-in as a fallback. Multi-factor authentication is enforced by the identity provider.
 
 Sign in from the command line and reuse the token:
 
 ```bash
 TOKEN=$(curl -s -X POST http://localhost:8000/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"tenant_id": "demo", "username": "demo", "password": "demo"}' | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')
+  -d '{"email": "demo", "password": "demo"}' | python3 -c 'import sys, json; print(json.load(sys.stdin)["token"])')
 
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/session
 ```
@@ -77,7 +74,7 @@ Bootstrap identities may also use HTTP Basic (`curl -u demo:demo -H 'X-Tenant-ID
 
 ## Run the comprehensive full-stack demo
 
-Sign in to tenant `demo`, choose **Use demo data** on the overview, and wait for workers to drain the queue.
+Sign in with `demo` / `demo`; the demo workspace is filled on first sign-in. **Use demo data** on the overview reloads it. Wait for workers to drain the queue.
 
 CLI equivalent:
 
@@ -159,11 +156,13 @@ This is an explainable routing heuristic, not a probability model. Production th
 
 ## API essentials
 
-Every business endpoint needs `Authorization: Bearer <token>` (or HTTP Basic for bootstrap identities) and is scoped to the caller's workspace. Viewers read; reviewers also ingest, correct, re-audit, review, resolve disputes and maintain master data; admins also delete records and manage the team, company, partners and admin tools. Lists return `{items, total, limit, offset}` (`limit` up to 500). The full contract is in OpenAPI at `/docs`.
+Every business endpoint needs `Authorization: Bearer <token>` (or HTTP Basic for bootstrap identities) and is scoped to the caller's workspace. Roles are viewer, user, manager and admin, as in the table above. Lists return `{items, total, limit, offset}` (`limit` up to 500). The full contract is in OpenAPI at `/docs`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/auth/signup`, `/auth/login`, `/auth/logout` | Create a workspace, sign in, sign out |
+| `POST` | `/auth/signup`, `/auth/login`, `/auth/logout` | Create a workspace, sign in with email and password, sign out |
+| `GET` | `/auth/oidc/config`, `/auth/oidc/start`, `/auth/oidc/callback` | Single sign-on discovery and redirects |
+| `POST` | `/auth/oidc/exchange` | Trade the one-time SSO ticket for a session |
 | `GET` | `/session` | Read the signed-in identity, role and workspace |
 | `GET/POST` `PATCH/DELETE` | `/users`, `/users/{id}` | Team members and roles (admin) |
 | `POST` | `/freight-bills` | Ingest one bill or an array and queue work |
@@ -242,8 +241,11 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `BOOTSTRAP_AUTH_ENABLED` | `true` | Accept the environment identities below; disable for shared deployments |
 | `SESSION_TTL_HOURS` | `12` | Bearer session lifetime |
 | `CORS_ALLOWED_ORIGINS` | Vite dev origins | Browser origins allowed to call the API directly (the bundled UI uses its `/api` proxy) |
-| `ADMIN_USERNAME/PASSWORD` | `admin/admin` | Local bootstrap identity |
-| `DEMO_TENANT_ID/USERNAME/PASSWORD` | `demo/demo/demo` | Tenant-restricted demo identity |
+| `ADMIN_USERNAME/PASSWORD` | `admin/admin` | Bootstrap admin for scripts (HTTP Basic) |
+| `OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI` | empty | OpenID Connect single sign-on; enabled when issuer, client ID and redirect URI are set |
+| `OIDC_PROVIDER_NAME` / `OIDC_SCOPES` | `SSO` / `openid email profile` | Button label and requested scopes |
+| `FRONTEND_URL` | `http://127.0.0.1:3000` | App origin the SSO callback returns to |
+| `DEMO_TENANT_ID/USERNAME/PASSWORD` | `demo/demo/demo` | Demo login: workspace admin of the demo workspace only |
 | `GRAPH_BACKEND` | `neo4j` | `neo4j` or test/local `memory` |
 | `NEO4J_URI/USER/PASSWORD/DATABASE` | environment-specific | Graph connection |
 | `OPENAI_API_KEY` | empty | Optional; without it every model path uses its deterministic fallback |
@@ -254,7 +256,7 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `LLM_DEBUG_PAYLOADS` | `false` | Logs prompts/responses; avoid with sensitive data |
 | `AUTO_APPROVE_THRESHOLD` | `0.85` | Direct approval boundary |
 | `DISPUTE_THRESHOLD` | `0.40` | Low-confidence dispute boundary |
-| `VITE_SHOW_DEV_ACCOUNTS` | `true` in Compose, otherwise `false` | Frontend build flag listing bootstrap sign-ins |
+| `VITE_SHOW_DEV_ACCOUNTS` | `true` in Compose, otherwise `false` | Frontend build flag showing the demo-login hint |
 
 See `.env.example` for logging, circuit-breaker, graph-pool, and other settings.
 
@@ -267,7 +269,7 @@ docker compose run --rm migrate alembic current
 docker compose run --rm migrate alembic upgrade head
 ```
 
-The migration chain includes the core baseline, tenant/workflow columns, idempotency, company/partner/auth models, worker observability columns, the `failed` status with reviewer attribution, sessions, exact `NUMERIC` money and dispute resolution, and per-workspace composite keys (`0007`; its downgrade refuses to run once two workspaces share an ID).
+The migration chain includes the core baseline, tenant/workflow columns, idempotency, company/partner/auth models, worker observability columns, the `failed` status with reviewer attribution, sessions, exact `NUMERIC` money and dispute resolution, per-workspace composite keys (`0007`; its downgrade refuses to run once two workspaces share an ID), and email sign-in, the four roles and SSO (`0008`; it refuses to run while two accounts share an email and maps former reviewers to managers).
 
 LangGraph separately owns `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, and `checkpoint_migrations` through `AsyncPostgresSaver.setup()`. The one-shot `migrate` service initializes them before prefork workers start. Runtime `Base.metadata.create_all()` is intentionally not used.
 

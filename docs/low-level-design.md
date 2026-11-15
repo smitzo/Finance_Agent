@@ -59,7 +59,7 @@ erDiagram
     }
 ```
 
-`USER_SESSIONS` stores the SHA-256 of each bearer token with its tenant, user, role snapshot, expiry and revocation time. `APP_USERS` holds tenant-bound accounts with `viewer`, `reviewer` or `admin` roles.
+`USER_SESSIONS` stores the SHA-256 of each bearer token with its tenant, user, role snapshot, expiry and revocation time. `APP_USERS` holds tenant-bound accounts with `viewer`, `user`, `manager` or `admin` roles; `lower(email)` is unique across workspaces because people sign in by email alone. `AUTH_HANDOFFS` holds hashed, single-use OIDC login state (10 minutes) and SSO tickets (60 seconds). `COMPANIES.sso_required` turns off password sign-in for non-admins.
 
 Every business query is scoped by `tenant_id`, taken from the caller's identity. Carriers, contracts, shipments, BOLs and freight bills are keyed by `(tenant_id, id)`, and every reference between them includes the tenant, so workspaces can reuse identifiers from their own ERP and a row can never point at another workspace's record. Server-generated identifiers (companies, partner firms, users, sessions) remain globally unique random values.
 

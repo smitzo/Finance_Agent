@@ -64,7 +64,7 @@ export function ShipmentsPage({ params }: { params: URLSearchParams }) {
         eyebrow="Master data"
         title="Shipments"
         description="Consignments and their bills of lading. The audit uses delivered BOL weight to catch over-billing and repeat billing on the same shipment."
-        actions={can("records:write") ? <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>New shipment</Button> : null}
+        actions={can("shipments:write") ? <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>New shipment</Button> : null}
       />
       <Card className="overflow-hidden">
         <Toolbar>
@@ -92,7 +92,7 @@ export function ShipmentsPage({ params }: { params: URLSearchParams }) {
               icon={<Boxes className="h-5 w-5" />}
               title={debouncedQ || carrier || status ? "No shipments match" : "No shipments yet"}
               description="Record each consignment with its BOLs so invoices can be checked against what was actually delivered."
-              action={can("records:write") && !debouncedQ ? <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>New shipment</Button> : undefined}
+              action={can("shipments:write") && !debouncedQ ? <Button icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>New shipment</Button> : undefined}
             />
           }
         />

@@ -11,17 +11,11 @@ import { EmptyState } from "../components/ui/States";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
-import { roleLabels } from "../lib/permissions";
+import { ROLES, roleDescriptions, roleLabels } from "../lib/permissions";
 import { useAsync } from "../lib/useAsync";
 import type { Role, User } from "../types";
 
-type EditableRole = Exclude<Role, "demo_admin">;
-
-const roleHelp: Record<EditableRole, string> = {
-  viewer: "Read-only access to invoices, master data and analytics.",
-  reviewer: "Adds invoices, decides exceptions, resolves disputes and maintains carriers, contracts and shipments.",
-  admin: "Everything, plus deletes, team management, company settings and workspace data tools.",
-};
+const roleTone = (role: Role) => (role === "admin" ? "accent" : role === "manager" ? "info" : "neutral");
 
 export function TeamPage() {
   const { session } = useAuth();
@@ -71,15 +65,14 @@ export function TeamPage() {
         </div>
       ),
     },
-    { key: "username", header: "Username", hideOnMobile: true, render: (row) => <span className="font-mono text-xs">{row.username}</span> },
-    { key: "role", header: "Role", render: (row) => <Badge tone={row.role === "admin" || row.role === "demo_admin" ? "accent" : row.role === "reviewer" ? "info" : "neutral"}>{roleLabels[row.role] ?? row.role}</Badge> },
+    { key: "role", header: "Role", render: (row) => <Badge tone={roleTone(row.role)}>{roleLabels[row.role] ?? row.role}</Badge> },
     { key: "status", header: "Status", render: (row) => <Badge tone={row.status === "active" ? "good" : "neutral"}>{row.status}</Badge> },
     {
       key: "actions",
       header: "",
       align: "right",
       render: (row) =>
-        row.id === me || row.role === "demo_admin" ? null : (
+        row.id === me ? null : (
           <div className="flex justify-end gap-1">
             <Button size="icon" variant="ghost" aria-label={`Edit ${row.display_name}`} onClick={() => setEditing(row)}><Pencil className="h-4 w-4" /></Button>
             <Button size="icon" variant="ghost" aria-label={row.status === "active" ? `Deactivate ${row.display_name}` : `Reactivate ${row.display_name}`} title={row.status === "active" ? "Deactivate" : "Reactivate"} onClick={() => void toggleActive(row)}><UserX className="h-4 w-4" /></Button>
@@ -97,11 +90,11 @@ export function TeamPage() {
         description="People with access to this workspace and what they can do. Deactivating someone signs them out immediately."
         actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing("new")}>Invite member</Button>}
       />
-      <section className="grid gap-4 md:grid-cols-3">
-        {(Object.keys(roleHelp) as EditableRole[]).map((role) => (
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[...ROLES].reverse().map((role) => (
           <div key={role} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#0a1513]">
             <p className="text-sm font-semibold">{roleLabels[role]}</p>
-            <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-zinc-400">{roleHelp[role]}</p>
+            <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-zinc-400">{roleDescriptions[role]}</p>
           </div>
         ))}
       </section>
@@ -113,14 +106,14 @@ export function TeamPage() {
           error={users.error}
           onRetry={users.reload}
           getRowId={(row) => row.id}
-          empty={<EmptyState icon={<Users className="h-5 w-5" />} title="Only you so far" description="Invite reviewers to share the exception queue." />}
+          empty={<EmptyState icon={<Users className="h-5 w-5" />} title="Only you so far" description="Invite managers and users to share the work." />}
         />
       </Card>
       <UserDrawer user={editing} onClose={() => setEditing(null)} onSaved={() => void users.reload()} />
       <ConfirmDialog
         open={Boolean(deleting)}
         title="Remove this member?"
-        subject={deleting ? `${deleting.display_name} (${deleting.username})` : ""}
+        subject={deleting ? `${deleting.display_name} (${deleting.email})` : ""}
         description="They lose access immediately. Their past decisions stay in the audit trail under their name."
         confirmLabel="Remove"
         busy={busy}
@@ -134,18 +127,17 @@ export function TeamPage() {
 function UserDrawer({ user, onClose, onSaved }: { user: User | "new" | null; onClose: () => void; onSaved: () => void }) {
   const { showToast } = useToast();
   const isNew = user === "new";
-  const [form, setForm] = useState({ username: "", display_name: "", email: "", role: "reviewer" as EditableRole, password: "" });
+  const [form, setForm] = useState({ display_name: "", email: "", role: "user" as Role, password: "" });
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setTouched(false);
-    if (user === "new") setForm({ username: "", display_name: "", email: "", role: "reviewer", password: "" });
-    else if (user) setForm({ username: user.username, display_name: user.display_name, email: user.email, role: user.role === "demo_admin" ? "admin" : user.role, password: "" });
+    if (user === "new") setForm({ display_name: "", email: "", role: "user", password: "" });
+    else if (user) setForm({ display_name: user.display_name, email: user.email, role: user.role, password: "" });
   }, [user]);
 
   const errors = {
-    username: isNew && !/^[a-z0-9._-]{3,40}$/.test(form.username) ? "3–40 lowercase letters, digits, dot, dash or underscore." : null,
     display_name: form.display_name.trim().length < 2 ? "Required." : null,
     email: !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(form.email) ? "Enter a valid email." : null,
     password: isNew ? (form.password.length < 8 ? "At least 8 characters." : null) : form.password && form.password.length < 8 ? "At least 8 characters." : null,
@@ -159,7 +151,7 @@ function UserDrawer({ user, onClose, onSaved }: { user: User | "new" | null; onC
     try {
       if (user === "new") {
         await api.createUser({ ...form, display_name: form.display_name.trim(), email: form.email.trim() });
-        showToast(`${form.display_name} added. Share the workspace ID, username and password with them.`, "success");
+        showToast(`${form.display_name} added. They sign in with ${form.email.trim()} and the temporary password.`, "success");
       } else {
         await api.updateUser(user.id, { display_name: form.display_name.trim(), email: form.email.trim(), role: form.role, ...(form.password ? { password: form.password } : {}) });
         showToast(`${form.display_name} updated.`, "success");
@@ -184,12 +176,9 @@ function UserDrawer({ user, onClose, onSaved }: { user: User | "new" | null; onC
     >
       <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <Input label="Full name" required value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} error={touched ? errors.display_name : null} />
-        <Input label="Email" type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} error={touched ? errors.email : null} />
-        <Input label="Username" required value={form.username} disabled={!isNew} autoComplete="off" onChange={(event) => setForm({ ...form, username: event.target.value.toLowerCase() })} error={touched ? errors.username : null} hint={isNew ? "Used to sign in." : "Usernames cannot be changed."} />
-        <Select label="Role" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as EditableRole })} hint={roleHelp[form.role]}>
-          <option value="viewer">{roleLabels.viewer}</option>
-          <option value="reviewer">{roleLabels.reviewer}</option>
-          <option value="admin">{roleLabels.admin}</option>
+        <Input label="Work email" type="email" required autoComplete="off" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} error={touched ? errors.email : null} hint="They sign in with this email (or single sign-on, if your workspace uses it)." />
+        <Select label="Role" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as Role })} hint={roleDescriptions[form.role]}>
+          {ROLES.map((role) => <option key={role} value={role}>{roleLabels[role]}</option>)}
         </Select>
         <Input
           label={isNew ? "Temporary password" : "Reset password"}

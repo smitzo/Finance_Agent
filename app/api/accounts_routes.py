@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import uuid
 from datetime import datetime
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
     AuthenticatedUser,
-    bootstrap_identity,
+    bootstrap_sign_in,
     create_session,
     current_tenant,
     hash_password,
@@ -30,21 +31,15 @@ from app.db.session import get_db
 from app.models.db_models import AppUser, Carrier, Company, FreightBill, UserSession
 from app.tenancy import normalize_tenant_id
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Accounts"])
 settings = get_settings()
 
-USERNAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{1,79}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-Role = Literal["viewer", "reviewer", "admin"]
-# Spend comparable time on unknown usernames so timing does not reveal accounts.
+Role = Literal["viewer", "user", "manager", "admin"]
+# Spend comparable time on unknown emails so timing does not reveal accounts.
 _DUMMY_HASH = hash_password("timing-equaliser", iterations=600_000)
-
-
-def _username(value: str) -> str:
-    value = value.strip().lower()
-    if not USERNAME_PATTERN.fullmatch(value):
-        raise ValueError("username must be 2-80 characters: lowercase letters, numbers, '.', '_' or '-'")
-    return value
+_SIGN_IN_FAILED = "Email or password is incorrect"
 
 
 def _email(value: str) -> str:
@@ -77,42 +72,42 @@ class SessionOut(BaseModel):
     email: str | None
     role: str
     tenant_id: str
+    company_name: str | None = None
     is_demo: bool
 
 
 class LoginIn(BaseModel):
-    tenant_id: str = Field(min_length=1, max_length=64)
-    username: str = Field(min_length=1, max_length=80)
+    # An email, or the demo identity's name ("demo") where bootstrap identities are enabled.
+    email: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=256)
 
 
 class SignupIn(BaseModel):
-    workspace_id: str = Field(min_length=2, max_length=64)
     company_name: str = Field(min_length=2, max_length=200)
     display_name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=3, max_length=200)
-    username: str = Field(min_length=2, max_length=80)
     password: str = Field(min_length=8, max_length=256)
+    # Optional; derived from the company name when omitted.
+    workspace_id: str | None = Field(default=None, min_length=2, max_length=64)
 
-    _check_username = field_validator("username")(classmethod(lambda cls, v: _username(v)))
     _check_email = field_validator("email")(classmethod(lambda cls, v: _email(v)))
 
     @field_validator("workspace_id")
     @classmethod
-    def _workspace(cls, value: str) -> str:
+    def _workspace(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip().lower()
         normalize_tenant_id(value)
         return value
 
 
 class UserCreateIn(BaseModel):
-    username: str = Field(min_length=2, max_length=80)
     display_name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=3, max_length=200)
-    role: Role = "reviewer"
+    role: Role = "user"
     password: str = Field(min_length=8, max_length=256)
 
-    _check_username = field_validator("username")(classmethod(lambda cls, v: _username(v)))
     _check_email = field_validator("email")(classmethod(lambda cls, v: _email(v)))
 
 
@@ -155,26 +150,111 @@ def identity_out(identity: AuthenticatedUser) -> UserOut:
     )
 
 
+def user_identity(user: AppUser) -> AuthenticatedUser:
+    return AuthenticatedUser(
+        username=user.username, role=user.role, tenant_id=user.tenant_id,
+        display_name=user.display_name, email=user.email, user_id=user.id,
+    )
+
+
 def _reserved_tenants() -> set[str]:
     reserved = {t.strip().lower() for t in settings.reserved_tenant_ids.split(",") if t.strip()}
     return reserved | {settings.default_tenant_id.lower(), settings.demo_tenant_id.lower()}
+
+
+def _username_for(email: str) -> str:
+    """The account's audit name: its email, lowercased."""
+    return email.strip().lower()[:80]
+
+
+async def user_by_email(db: AsyncSession, email: str) -> AppUser | None:
+    return (await db.execute(
+        select(AppUser).where(func.lower(AppUser.email) == email.strip().lower())
+    )).scalars().first()
+
+
+async def _email_taken(db: AsyncSession, email: str, except_user_id: str | None = None) -> bool:
+    user = await user_by_email(db, email)
+    return user is not None and user.id != except_user_id
+
+
+async def _workspace_in_use(db: AsyncSession, tenant_id: str) -> bool:
+    for model in (AppUser, Company, Carrier, FreightBill):
+        if (await db.execute(
+            select(func.count()).select_from(model).where(model.tenant_id == tenant_id)
+        )).scalar_one():
+            return True
+    return False
+
+
+def _slug(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    for suffix in ("-pvt-ltd", "-private-limited", "-ltd", "-limited", "-llp", "-inc"):
+        if slug.endswith(suffix) and len(slug) > len(suffix) + 1:
+            slug = slug[: -len(suffix)]
+    return (slug or "workspace")[:40].strip("-")
+
+
+async def _new_workspace_id(db: AsyncSession, company_name: str) -> str:
+    base = _slug(company_name)
+    candidate = base
+    for _ in range(20):
+        if candidate not in _reserved_tenants() and not await _workspace_in_use(db, candidate):
+            return candidate
+        candidate = f"{base}-{uuid.uuid4().hex[:4]}"
+    return f"ws-{uuid.uuid4().hex[:12]}"
+
+
+async def company_name(db: AsyncSession, tenant_id: str) -> str | None:
+    return (await db.execute(
+        select(Company.display_name).where(Company.tenant_id == tenant_id).order_by(Company.created_at.asc())
+    )).scalars().first()
+
+
+async def sso_required(db: AsyncSession, tenant_id: str) -> bool:
+    if not settings.oidc_enabled:
+        return False  # never lock a workspace out when SSO is not configured
+    return bool((await db.execute(
+        select(func.bool_or(Company.sso_required)).where(Company.tenant_id == tenant_id)
+    )).scalar())
+
+
+async def ensure_demo_workspace(db: AsyncSession, tenant_id: str) -> None:
+    """Give an empty demo workspace demo data so a first sign-in has something to show."""
+    if await _workspace_in_use(db, tenant_id):
+        return
+    from app.services.demo_data_service import load_demo_data
+    from app.worker.tasks import enqueue_bill
+
+    result = await load_demo_data(db, tenant_id)
+    try:
+        from app.services.graph_service import get_graph_service
+
+        await get_graph_service().build(db, tenant_id)
+    except Exception as exc:  # projection is supplemental
+        logger.warning("Graph build after demo load failed: %s", exc)
+    for bill in result["bill_payloads"]:
+        try:
+            enqueue_bill(bill["id"], tenant_id, "demo-sign-in")
+        except Exception as exc:  # re-audit from the app recovers a lost message
+            logger.warning("Could not queue demo bill %s: %s", bill["id"], exc)
+            break
 
 
 # ── Sign-up, sign-in, session ────────────────────────────────────────────────
 
 @router.post("/auth/signup", response_model=AuthOut, status_code=201)
 async def signup(payload: SignupIn, db: AsyncSession = Depends(get_db)) -> AuthOut:
-    tenant_id = payload.workspace_id
-    if tenant_id in _reserved_tenants():
-        raise HTTPException(status_code=409, detail=f"Workspace ID '{tenant_id}' is reserved; choose another")
-
-    # A workspace that already holds users or data belongs to someone.
-    for model in (AppUser, Company, Carrier, FreightBill):
-        exists = (await db.execute(
-            select(func.count()).select_from(model).where(model.tenant_id == tenant_id)
-        )).scalar_one()
-        if exists:
+    if await _email_taken(db, payload.email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists; sign in instead")
+    if payload.workspace_id:
+        tenant_id = payload.workspace_id
+        if tenant_id in _reserved_tenants():
+            raise HTTPException(status_code=409, detail=f"Workspace ID '{tenant_id}' is reserved; choose another")
+        if await _workspace_in_use(db, tenant_id):
             raise HTTPException(status_code=409, detail=f"Workspace ID '{tenant_id}' is already taken")
+    else:
+        tenant_id = await _new_workspace_id(db, payload.company_name)
 
     password_hash = await asyncio.to_thread(hash_password, payload.password)
     company = Company(
@@ -189,7 +269,7 @@ async def signup(payload: SignupIn, db: AsyncSession = Depends(get_db)) -> AuthO
         id=f"USR-{uuid.uuid4().hex[:12].upper()}",
         tenant_id=tenant_id,
         company_id=company.id,
-        username=payload.username,
+        username=_username_for(payload.email),
         display_name=payload.display_name,
         email=payload.email,
         password_hash=password_hash,
@@ -203,43 +283,37 @@ async def signup(payload: SignupIn, db: AsyncSession = Depends(get_db)) -> AuthO
         await db.flush()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status_code=409, detail=f"Workspace ID '{tenant_id}' is already taken") from exc
+        raise HTTPException(status_code=409, detail="An account with this email already exists; sign in instead") from exc
 
-    identity = AuthenticatedUser(
-        username=user.username, role=user.role, tenant_id=tenant_id,
-        display_name=user.display_name, email=user.email, user_id=user.id,
-    )
-    token, expires_at = await create_session(db, identity)
+    token, expires_at = await create_session(db, user_identity(user))
     await db.commit()
     return AuthOut(token=token, expires_at=expires_at, user=user_out(user))
 
 
 @router.post("/auth/login", response_model=AuthOut)
 async def login(payload: LoginIn, db: AsyncSession = Depends(get_db)) -> AuthOut:
-    try:
-        tenant_id = normalize_tenant_id(payload.tenant_id.strip())
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    username = payload.username.strip()
+    identifier = payload.email.strip()
 
-    identity = bootstrap_identity(username, payload.password, tenant_id)
+    identity = bootstrap_sign_in(identifier, payload.password)
     if identity is not None:
+        await ensure_demo_workspace(db, identity.tenant_id)
         token, expires_at = await create_session(db, identity)
         await db.commit()
         return AuthOut(token=token, expires_at=expires_at, user=identity_out(identity))
 
-    user = (await db.execute(select(AppUser).where(
-        AppUser.tenant_id == tenant_id, AppUser.username == username.lower(),
-    ))).scalars().first()
+    user = await user_by_email(db, identifier) if "@" in identifier else None
     valid = await asyncio.to_thread(verify_password, payload.password, user.password_hash if user else _DUMMY_HASH)
     if user is None or not valid or user.status != "active":
-        raise HTTPException(status_code=401, detail="Workspace, username or password is incorrect")
+        raise HTTPException(status_code=401, detail=_SIGN_IN_FAILED)
+    # Workspace admins keep password sign-in as the fallback if the provider
+    # or their provider email ever breaks; everyone else must use SSO.
+    if user.role != "admin" and await sso_required(db, user.tenant_id):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Your workspace signs in with {settings.oidc_provider_name}; use the single sign-on button",
+        )
 
-    identity = AuthenticatedUser(
-        username=user.username, role=user.role, tenant_id=tenant_id,
-        display_name=user.display_name, email=user.email, user_id=user.id,
-    )
-    token, expires_at = await create_session(db, identity)
+    token, expires_at = await create_session(db, user_identity(user))
     await db.commit()
     return AuthOut(token=token, expires_at=expires_at, user=user_out(user))
 
@@ -259,13 +333,17 @@ async def logout(
 
 
 @router.get("/session", response_model=SessionOut, tags=["Authentication"])
-async def current_session(user: AuthenticatedUser = Depends(require_current_user)) -> SessionOut:
+async def current_session(
+    db: AsyncSession = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_current_user),
+) -> SessionOut:
     return SessionOut(
         username=user.username,
         display_name=user.display_name or user.username,
         email=user.email,
         role=user.role,
         tenant_id=user.tenant_id,
+        company_name=await company_name(db, user.tenant_id),
         is_demo=user.is_demo,
     )
 
@@ -305,11 +383,8 @@ async def create_user(
     admin: AuthenticatedUser = Depends(require_admin),
 ) -> UserOut:
     tenant_id = admin.tenant_id
-    taken = (await db.execute(select(AppUser.id).where(
-        AppUser.tenant_id == tenant_id, AppUser.username == payload.username,
-    ))).first()
-    if taken:
-        raise HTTPException(status_code=409, detail=f"Username '{payload.username}' is already in use")
+    if await _email_taken(db, payload.email):
+        raise HTTPException(status_code=409, detail=f"An account with {payload.email} already exists")
     company_id = (await db.execute(
         select(Company.id).where(Company.tenant_id == tenant_id).order_by(Company.created_at.asc())
     )).scalars().first()
@@ -317,7 +392,7 @@ async def create_user(
         id=f"USR-{uuid.uuid4().hex[:12].upper()}",
         tenant_id=tenant_id,
         company_id=company_id,
-        username=payload.username,
+        username=_username_for(payload.email),
         display_name=payload.display_name,
         email=payload.email,
         password_hash=await asyncio.to_thread(hash_password, payload.password),
@@ -329,7 +404,7 @@ async def create_user(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status_code=409, detail=f"Username '{payload.username}' is already in use") from exc
+        raise HTTPException(status_code=409, detail=f"An account with {payload.email} already exists") from exc
     await db.refresh(user)
     return user_out(user)
 
@@ -350,6 +425,9 @@ async def update_user(
     )
     if loses_admin and await _active_admins(db, admin.tenant_id) <= 1:
         raise HTTPException(status_code=409, detail="A workspace needs at least one active admin")
+
+    if changes.get("email") and await _email_taken(db, changes["email"], except_user_id=user.id):
+        raise HTTPException(status_code=409, detail=f"An account with {changes['email']} already exists")
 
     password = changes.pop("password", None)
     for field, value in changes.items():

@@ -1,4 +1,4 @@
-export type Role = "admin" | "reviewer" | "viewer" | "demo_admin";
+export type Role = "admin" | "manager" | "user" | "viewer";
 
 export type User = {
   id: string;
@@ -30,6 +30,7 @@ export type SessionProfile = {
   email?: string | null;
   role: Role;
   tenant_id: string;
+  company_name?: string | null;
   is_demo: boolean;
 };
 
@@ -301,6 +302,19 @@ export type CompanyProfile = {
   billing_email: string;
   status: string;
   ca_partner_firm: PartnerFirm | null;
+  sso_required: boolean;
+};
+
+export type SignupInput = {
+  company_name: string;
+  display_name: string;
+  email: string;
+  password: string;
+};
+
+export type SsoConfig = {
+  enabled: boolean;
+  provider_name: string;
 };
 
 export type CompanyInput = {
@@ -311,20 +325,20 @@ export type CompanyInput = {
   timezone?: string;
   billing_email: string;
   ca_partner_firm_id?: string | null;
+  sso_required?: boolean;
 };
 
 export type UserInput = {
-  username: string;
   display_name: string;
   email: string;
-  role: Exclude<Role, "demo_admin">;
+  role: Role;
   password: string;
 };
 
 export type UserPatch = Partial<{
   display_name: string;
   email: string;
-  role: Exclude<Role, "demo_admin">;
+  role: Role;
   status: string;
   password: string;
 }>;

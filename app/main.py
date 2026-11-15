@@ -16,6 +16,7 @@ from sqlalchemy import text
 from app.api.accounts_routes import router as accounts_router
 from app.api.records_routes import router as records_router
 from app.api.routes import router as api_router
+from app.api.sso_routes import router as sso_router
 from app.config import get_settings
 from app.db.session import AsyncSessionLocal, database_url, engine
 from app.observability import configure_logging, correlation_middleware
@@ -64,6 +65,7 @@ app.middleware("http")(correlation_middleware)
 app.include_router(api_router)
 app.include_router(accounts_router)
 app.include_router(records_router)
+app.include_router(sso_router)
 
 
 @app.on_event("startup")

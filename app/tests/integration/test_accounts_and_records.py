@@ -53,10 +53,14 @@ async def api(monkeypatch):
     await engine.dispose()
 
 
+def _email(api, name: str) -> str:
+    return f"{name}@{api.workspace}.example.test"
+
+
 async def _signup(api) -> dict:
     response = await api.post("/auth/signup", json={
         "workspace_id": api.workspace, "company_name": "Integration Foods Pvt Ltd",
-        "display_name": "Asha Rao", "email": "asha@example.test", "username": "asha", "password": "s3cure-pass",
+        "display_name": "Asha Rao", "email": _email(api, "Asha"), "password": "s3cure-pass",
     })
     assert response.status_code == 201, response.text
     return response.json()
@@ -81,19 +85,27 @@ async def test_signup_session_and_tenant_binding(api):
 
     again = await api.post("/auth/signup", json={
         "workspace_id": api.workspace, "company_name": "Someone Else", "display_name": "Eve",
-        "email": "eve@example.test", "username": "eve", "password": "another-pass",
+        "email": _email(api, "eve"), "password": "another-pass",
     })
     assert again.status_code == 409
     reserved = await api.post("/auth/signup", json={
         "workspace_id": "demo", "company_name": "Someone Else", "display_name": "Eve",
-        "email": "eve@example.test", "username": "eve", "password": "another-pass",
+        "email": _email(api, "eve"), "password": "another-pass",
     })
     assert reserved.status_code == 409
+    same_email = await api.post("/auth/signup", json={
+        "company_name": "Someone Else", "display_name": "Asha", "email": _email(api, "ASHA"), "password": "another-pass",
+    })
+    assert same_email.status_code == 409 and "already exists" in same_email.json()["detail"]
 
-    bad = await api.post("/auth/login", json={"tenant_id": api.workspace, "username": "asha", "password": "wrong-pass"})
+    # Email and password alone sign in; the workspace comes from the account.
+    bad = await api.post("/auth/login", json={"email": _email(api, "asha"), "password": "wrong-pass"})
     assert bad.status_code == 401
-    good = await api.post("/auth/login", json={"tenant_id": api.workspace, "username": "Asha", "password": "s3cure-pass"})
-    assert good.status_code == 200
+    unknown = await api.post("/auth/login", json={"email": _email(api, "nobody"), "password": "wrong-pass"})
+    assert unknown.status_code == 401 and unknown.json()["detail"] == bad.json()["detail"]
+    good = await api.post("/auth/login", json={"email": _email(api, "ASHA"), "password": "s3cure-pass"})
+    assert good.status_code == 200 and good.json()["user"]["tenant_id"] == api.workspace
+    assert session["company_name"] == "Integration Foods Pvt Ltd"
 
     assert (await api.post("/auth/logout", headers=headers)).status_code == 204
     assert (await api.get("/session", headers=headers)).status_code == 401
@@ -103,29 +115,43 @@ async def test_signup_session_and_tenant_binding(api):
 async def test_team_roles_and_last_admin_guard(api):
     admin = _auth((await _signup(api))["token"])
     created = await api.post("/users", headers=admin, json={
-        "username": "vik", "display_name": "Vikram", "email": "vik@example.test", "role": "viewer", "password": "viewer-pass",
+        "display_name": "Vikram", "email": _email(api, "vik"), "role": "viewer", "password": "viewer-pass",
     })
     assert created.status_code == 201, created.text
     viewer_id = created.json()["id"]
     assert (await api.post("/users", headers=admin, json={
-        "username": "vik", "display_name": "Dup", "email": "d@example.test", "role": "viewer", "password": "viewer-pass",
+        "display_name": "Dup", "email": _email(api, "VIK"), "role": "viewer", "password": "viewer-pass",
     })).status_code == 409
 
-    login = await api.post("/auth/login", json={"tenant_id": api.workspace, "username": "vik", "password": "viewer-pass"})
+    login = await api.post("/auth/login", json={"email": _email(api, "vik"), "password": "viewer-pass"})
     viewer = _auth(login.json()["token"])
     assert (await api.get("/carriers", headers=viewer)).status_code == 200
     assert (await api.post("/carriers", headers=viewer, json={"name": "Nope Roadways", "carrier_code": "NOP"})).status_code == 403
     assert (await api.get("/users", headers=viewer)).status_code == 200
     assert (await api.post("/users", headers=viewer, json={
-        "username": "x1", "display_name": "X", "email": "x@example.test", "role": "admin", "password": "password1",
+        "display_name": "X", "email": _email(api, "x"), "role": "admin", "password": "password1",
     })).status_code == 403
 
-    promoted = await api.patch(f"/users/{viewer_id}", headers=admin, json={"role": "reviewer"})
-    assert promoted.json()["role"] == "reviewer"
-    assert (await api.get("/session", headers=viewer)).json()["role"] == "reviewer"  # applies to live sessions
+    # A user enters invoices and shipments but cannot decide reviews or change contracts.
+    promoted = await api.patch(f"/users/{viewer_id}", headers=admin, json={"role": "user"})
+    assert promoted.json()["role"] == "user"
+    assert (await api.get("/session", headers=viewer)).json()["role"] == "user"  # applies to live sessions
+    assert (await api.post("/carriers", headers=viewer, json={"name": "Nope Roadways", "carrier_code": "NOP"})).status_code == 403
+    assert (await api.post("/review/FB-NONE", headers=viewer, json={"reviewer_decision": "approve"})).status_code == 403
+    assert (await api.post("/freight-bills", headers=viewer, json=[{
+        "id": f"{api.workspace}-FB-U", "carrier_name": "Konkan Roadways", "bill_number": "KRW/U1",
+        "bill_date": "2025-06-03", "lane": "DEL-BOM", "billed_weight_kg": 10, "rate_per_kg": 12,
+        "base_charge": 120, "fuel_surcharge": 0, "gst_amount": 0, "total_amount": 120,
+    }])).json()["accepted"] == 1
+
+    managed = await api.patch(f"/users/{viewer_id}", headers=admin, json={"role": "manager"})
+    assert managed.json()["role"] == "manager"
+    assert (await api.post("/carriers", headers=viewer, json={"name": "Yes Roadways", "carrier_code": "YES"})).status_code == 201
+    assert (await api.get("/users", headers=viewer)).status_code == 200
+    assert (await api.patch(f"/users/{viewer_id}", headers=viewer, json={"role": "admin"})).status_code == 403
 
     me = (await api.get("/users", headers=admin)).json()
-    my_id = next(u["id"] for u in me if u["username"] == "asha")
+    my_id = next(u["id"] for u in me if u["email"] == _email(api, "Asha"))
     assert (await api.patch(f"/users/{my_id}", headers=admin, json={"role": "viewer"})).status_code == 409
     assert (await api.delete(f"/users/{my_id}", headers=admin)).status_code == 409
 
@@ -239,7 +265,7 @@ async def test_bill_list_correction_dispute_resolution_and_metrics(api):
     assert first in api.queued
     audit = (await api.get(f"/freight-bills/{first}/audit", headers=admin)).json()
     edit_event = next(e for e in audit if e["event"] == "bill_edited")
-    assert edit_event["actor"] == "asha"
+    assert edit_event["actor"] == _email(api, "asha")
     assert edit_event["detail"]["changes"]["fuel_surcharge"] == {"from": 480.0, "to": 400.0}
 
     too_high = await api.post(f"/freight-bills/{second}/resolve-dispute", headers=admin,
@@ -249,7 +275,7 @@ async def test_bill_list_correction_dispute_resolution_and_metrics(api):
                               json={"outcome": "credit_note", "approved_amount": 46500, "notes": "CN-881"})
     assert resolved.status_code == 200, resolved.text
     body = resolved.json()
-    assert body["status"] == "approved" and body["approved_amount"] == 46500 and body["resolved_by"] == "asha"
+    assert body["status"] == "approved" and body["approved_amount"] == 46500 and body["resolved_by"] == _email(api, "asha")
     assert (await api.post(f"/freight-bills/{second}/resolve-dispute", headers=admin,
                            json={"outcome": "upheld"})).status_code == 409
 
@@ -278,7 +304,7 @@ async def test_workspaces_reuse_record_ids_independently(api):
     other_workspace = f"{api.workspace}-b"
     second_body = (await api.post("/auth/signup", json={
         "workspace_id": other_workspace, "company_name": "Second Foods Pvt Ltd",
-        "display_name": "Ravi Iyer", "email": "ravi@example.test", "username": "ravi", "password": "s3cure-pass",
+        "display_name": "Ravi Iyer", "email": _email(api, "ravi"), "password": "s3cure-pass",
     })).json()
     second = _auth(second_body["token"])
 

@@ -21,7 +21,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import parse_bill_date
-from app.auth import AuthenticatedUser, current_tenant, require_admin, require_reviewer
+from app.auth import AuthenticatedUser, current_tenant, require_admin, require_manager, require_user
+from app.config import get_settings
 from app.db.session import get_db
 from app.models.db_models import (
     BillOfLading,
@@ -38,6 +39,7 @@ from app.services.graph_service import get_graph_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Records"])
+settings = get_settings()
 
 OPEN_EXCEPTION_STATUSES = (
     FreightBillStatus.awaiting_review,
@@ -209,7 +211,7 @@ async def list_carriers(
 async def create_carrier(
     payload: CarrierIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
     if await _count(db, Carrier, Carrier.tenant_id == tenant_id, Carrier.carrier_code == payload.carrier_code):
@@ -244,7 +246,7 @@ async def update_carrier(
     carrier_id: str,
     payload: CarrierPatch,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
     carrier = await _tenant_carrier(db, tenant_id, carrier_id)
@@ -266,7 +268,7 @@ async def update_carrier(
 async def delete_carrier(
     carrier_id: str,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     tenant_id = user.tenant_id
     carrier = await _tenant_carrier(db, tenant_id, carrier_id)
@@ -416,7 +418,7 @@ async def list_contracts(
 async def create_contract(
     payload: ContractIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
     await _tenant_carrier(db, tenant_id, payload.carrier_id)
@@ -446,7 +448,7 @@ async def update_contract(
     contract_id: str,
     payload: ContractPatch,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
     cc = await _tenant_contract(db, tenant_id, contract_id)
@@ -474,7 +476,7 @@ async def update_contract(
 async def delete_contract(
     contract_id: str,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     tenant_id = user.tenant_id
     cc = await _tenant_contract(db, tenant_id, contract_id)
@@ -641,7 +643,7 @@ async def list_shipments(
 async def create_shipment(
     payload: ShipmentIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     tenant_id = user.tenant_id
     await _check_shipment_refs(db, tenant_id, payload.carrier_id, payload.contract_id)
@@ -674,7 +676,7 @@ async def update_shipment(
     shipment_id: str,
     payload: ShipmentPatch,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     tenant_id = user.tenant_id
     shipment = await _tenant_shipment(db, tenant_id, shipment_id)
@@ -694,7 +696,7 @@ async def update_shipment(
 async def delete_shipment(
     shipment_id: str,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     tenant_id = user.tenant_id
     shipment = await _tenant_shipment(db, tenant_id, shipment_id)
@@ -715,7 +717,7 @@ async def add_bol(
     shipment_id: str,
     payload: BolIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     tenant_id = user.tenant_id
     await _tenant_shipment(db, tenant_id, shipment_id)
@@ -743,7 +745,7 @@ async def update_bol(
     bol_id: str,
     payload: BolPatch,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     bol = await _tenant_bol(db, user.tenant_id, bol_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
@@ -758,7 +760,7 @@ async def update_bol(
 async def delete_bol(
     bol_id: str,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     bol = await _tenant_bol(db, user.tenant_id, bol_id)
     await db.delete(bol)
@@ -796,6 +798,8 @@ class CompanyIn(BaseModel):
     timezone: str = Field(default="Asia/Kolkata", max_length=60)
     billing_email: str = Field(min_length=3, max_length=200)
     ca_partner_firm_id: str | None = None
+    # Omitted keeps the current policy.
+    sso_required: bool | None = None
 
 
 def partner_row(p: PartnerFirm) -> dict:
@@ -817,6 +821,7 @@ async def _company_out(db: AsyncSession, company: Company) -> dict:
         "display_name": company.display_name, "gstin": company.gstin, "country": company.country,
         "timezone": company.timezone, "billing_email": company.billing_email, "status": company.status,
         "ca_partner_firm_id": company.ca_partner_firm_id, "ca_partner_firm": partner,
+        "sso_required": bool(company.sso_required),
     }
 
 
@@ -856,6 +861,11 @@ async def upsert_company(
         company = Company(id=_new_id("COM"), tenant_id=tenant_id)
         db.add(company)
     data = payload.model_dump()
+    sso_required = data.pop("sso_required")
+    if sso_required is not None:
+        if sso_required and not settings.oidc_enabled:
+            raise HTTPException(status_code=422, detail="Single sign-on is not configured for this deployment")
+        company.sso_required = sso_required
     if data["ca_partner_firm_id"]:
         await _tenant_partner(db, tenant_id, data["ca_partner_firm_id"])
     else:

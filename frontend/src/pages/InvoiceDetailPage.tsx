@@ -54,8 +54,8 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
   const findings = (evidence.findings ?? []) as Issue[];
   const problems = findings.filter((item) => item.severity !== "ok");
   const canEdit = can("bills:write") && EDITABLE_STATUSES.includes(data.status);
-  const canReaudit = can("bills:write") && !inFlight;
-  const canDelete = can("records:delete") && data.status !== "processing";
+  const canReaudit = can("bills:reaudit") && !inFlight;
+  const canDelete = can("bills:delete") && data.status !== "processing";
 
   async function reaudit() {
     setBusy("reaudit");

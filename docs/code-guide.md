@@ -8,8 +8,9 @@ This guide identifies methods that define product behavior. Small serializers an
 |---|---|---|
 | `app.auth.require_current_user` | Resolves a bearer session (or a bootstrap Basic identity) to user, role and tenant | A session is bound to its tenant; a different `X-Tenant-ID` is `403`; role and status changes apply to live sessions |
 | `app.auth.current_tenant` | The tenant every route queries | Always the caller's own tenant, never read from the header directly |
-| `app.auth.require_reviewer` / `require_admin` | Role gates on mutating routes | Viewer < reviewer < admin |
-| `app.api.accounts_routes.signup` / `login` | Workspace creation and sign-in | Reserved or already-used workspace IDs are refused; only token hashes are stored |
+| `app.auth.require_user` / `require_manager` / `require_admin` | Role gates on mutating routes | Viewer < user < manager < admin |
+| `app.api.accounts_routes.signup` / `login` | Workspace creation and email sign-in | One account per email; the workspace ID is derived from the company name; only token hashes are stored |
+| `app.api.sso_routes` / `app.services.oidc` | OpenID Connect start, callback and ticket exchange | PKCE, verified ID token and email; single-use state and tickets; tokens never in URLs |
 | `app.api.routes._ingest_one_bill` | Validates workflow, ID, idempotency, duplicate state, persists, and optionally queues | Commit happens before enqueue |
 | `app.api.routes.ingest_freight_bill` | Supports one bill or independent bulk outcomes | One invalid bulk item does not erase accepted items |
 | `app.api.routes.submit_review` | Accepts one locked, attributed decision and queues a resume | A concurrent second decision gets `409` |

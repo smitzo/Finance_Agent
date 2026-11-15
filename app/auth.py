@@ -1,19 +1,25 @@
 """Authentication and authorization.
 
-Workspace users sign in with a tenant, username and password and receive an
-opaque bearer token; only its SHA-256 is stored. A session is bound to the
-tenant it was issued for, so changing ``X-Tenant-ID`` cannot reach another
-workspace.
+Workspace users sign in with their email and password (or through OpenID
+Connect) and receive an opaque bearer token; only its SHA-256 is stored. An
+email belongs to one account, so the workspace comes from the account. A
+session is bound to its workspace, so changing ``X-Tenant-ID`` cannot reach
+another one.
 
 Bootstrap identities from the environment (``ADMIN_USERNAME``/``DEMO_USERNAME``)
-exist for local development and seeding scripts. They are accepted over HTTP
-Basic or exchanged for a session via ``/auth/login`` and can be switched off
-with ``BOOTSTRAP_AUTH_ENABLED=false``. The bootstrap admin acts on the tenant
-named in ``X-Tenant-ID``; the demo identity is limited to the demo tenant.
+exist for local development, demos and seeding scripts, and are switched off
+with ``BOOTSTRAP_AUTH_ENABLED=false``. The demo identity (``demo``/``demo``)
+signs in to the app as workspace admin of the demo workspace only. The
+bootstrap admin is for scripts: over HTTP Basic it acts on the workspace named
+in ``X-Tenant-ID``.
 
-Roles: ``viewer`` reads; ``reviewer`` also ingests, corrects, reviews and
-maintains master data; ``admin`` also deletes, manages the team, company and
-partner firms, and runs admin tools.
+Roles, each including the ones before it:
+``viewer`` reads everything;
+``user`` enters invoices, shipments and BOLs and corrects held invoices;
+``manager`` decides reviews, re-audits, resolves disputes and maintains
+carriers, contracts and other master data (including deletes);
+``admin`` (workspace admin) also manages the team, company, SSO policy and
+partner firms, deletes invoices and runs admin tools.
 """
 
 from __future__ import annotations
@@ -37,7 +43,7 @@ from app.tenancy import normalize_tenant_id
 
 settings = get_settings()
 
-ROLES = ("viewer", "reviewer", "admin")
+ROLES = ("viewer", "user", "manager", "admin")
 ROLE_RANK = {role: rank for rank, role in enumerate(ROLES)}
 PBKDF2_ITERATIONS = 600_000
 _LAST_SEEN_RESOLUTION = timedelta(minutes=5)
@@ -129,6 +135,13 @@ def bootstrap_identity(username: str, password: str, tenant_id: str) -> Authenti
             is_demo=True,
             is_bootstrap=True,
         )
+    return None
+
+
+def bootstrap_sign_in(identifier: str, password: str) -> AuthenticatedUser | None:
+    """App sign-in for the demo identity, which has no email; it opens the demo workspace."""
+    if secrets.compare_digest(identifier, settings.demo_username):
+        return bootstrap_identity(identifier, password, settings.demo_tenant_id)
     return None
 
 
@@ -231,7 +244,8 @@ def _require(minimum: str):
     return dependency
 
 
-require_reviewer = _require("reviewer")
+require_user = _require("user")
+require_manager = _require("manager")
 require_admin = _require("admin")
 
 

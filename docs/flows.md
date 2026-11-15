@@ -24,7 +24,7 @@ flowchart TD
 
 ### Operator journey
 
-1. Create a workspace (or sign in) and invite reviewers and viewers.
+1. Create a workspace (or sign in with email, password or SSO) and invite users, managers and viewers.
 2. Record carriers, contracts with lane rate cards, and shipments with their BOLs.
 3. Add a bill on the intake form, import a CSV/JSON batch, or load the synthetic demo.
 4. Clean bills are approved in the background; the overview shows billed, approved, held and recovered value.
@@ -44,7 +44,7 @@ sequenceDiagram
     participant Worker
 
     Client->>API: POST /freight-bills + Bearer session
-    API->>API: authenticate, take tenant from identity, check reviewer role, validate, bind correlation ID
+    API->>API: authenticate, take tenant from identity, check user role, validate, bind correlation ID
     API->>DB: check ID, idempotency key, duplicate
     API->>DB: insert bill + bill_ingested audit event
     DB-->>API: commit

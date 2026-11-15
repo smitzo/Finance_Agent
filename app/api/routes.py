@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import parse_bill_date
-from app.auth import AuthenticatedUser, current_tenant, require_admin, require_reviewer
+from app.auth import AuthenticatedUser, current_tenant, require_admin, require_manager, require_user
 from app.db.session import get_db
 from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
 from app.observability import current_correlation_id
@@ -377,7 +377,7 @@ async def ingest_freight_bill(
     payload: FreightBillIn | list[FreightBillIn],
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
-    _: AuthenticatedUser = Depends(require_reviewer),
+    _: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     # Backward-compatible single ingest
     if isinstance(payload, FreightBillIn):
@@ -517,7 +517,7 @@ async def correct_freight_bill(
     bill_id: str,
     payload: FreightBillPatch,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     """Correct a held, rejected or failed bill and send it for a fresh audit."""
     tenant_id = user.tenant_id
@@ -606,7 +606,7 @@ async def submit_review(
     bill_id: str,
     payload: ReviewDecisionIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
     try:
@@ -642,7 +642,7 @@ async def submit_review(
 async def reaudit_freight_bill(
     bill_id: str,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
     try:
@@ -666,7 +666,7 @@ async def resolve_dispute(
     bill_id: str,
     payload: ResolveDisputeIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_reviewer),
+    user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     """Close a dispute: credit note (pay less), withdrawn (pay nothing) or upheld (pay in full)."""
     tenant_id = user.tenant_id

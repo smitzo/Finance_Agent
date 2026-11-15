@@ -59,7 +59,8 @@ These are current limitations, not implemented safeguards:
 - GST is checked against the contracted rate or the valid slabs, not derived from place of supply, HSN/SAC or IGST/CGST split.
 - Negative values are blocked on API intake, but seed/database paths rely on trusted data.
 - Tolerances are global settings, not carrier-, lane- or rule-specific.
-- Reviewer identity comes from workspace accounts; there is no SSO, MFA or external identity provider.
+- MFA depends on the configured identity provider; password-only workspaces have none, and workspace admins keep password sign-in even when SSO is required.
+- An email can belong to only one workspace account.
 - A committed bill and its Celery message are not atomically coupled; re-audit recovers lost messages manually.
 - Neo4j projection freshness has no stored watermark or reconciliation job.
 - Bulk intake is bounded only by API request limits and per-item work; very large files need asynchronous import jobs.
