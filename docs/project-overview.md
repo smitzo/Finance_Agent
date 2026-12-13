@@ -54,7 +54,7 @@ The default policy is:
 | Confidence at most `0.40`, or hard carrier/weight error | `dispute` | Finalize immediately |
 | Anything else | `flag` | Checkpoint and wait for human review |
 
-Thresholds are configurable. Changing them is a business-policy change and should be validated against labelled historical outcomes.
+Deductions and thresholds are configurable per company in Settings → Scoring, with version history and routing preview. A separate 0–100 risk score prioritizes reviews using identified overcharges and issue evidence; it does not change payment controls. See [Scoring policy](scoring-policy.md). Policy changes should be evaluated against labelled historical outcomes.
 
 ## System boundaries
 

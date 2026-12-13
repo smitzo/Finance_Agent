@@ -37,6 +37,7 @@ def bill_summary(fb: FreightBill) -> dict:
         "status": _status(fb),
         "decision": fb.decision,
         "confidence_score": fb.confidence_score,
+        "risk_score": fb.risk_score,
         "issues": bill_issues(fb),
         "reviewed_by": fb.reviewed_by,
         "resolution": fb.resolution,

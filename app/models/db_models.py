@@ -226,6 +226,7 @@ class FreightBillStatus(str, enum.Enum):
 class FreightBill(Base):
     __tablename__ = "freight_bills"
     __table_args__ = (
+        Index("ix_freight_bills_tenant_risk", "tenant_id", "status", "risk_score"),
         PrimaryKeyConstraint("tenant_id", "id", name="pk_freight_bills"),
         UniqueConstraint("tenant_id", "carrier_id", "bill_number", name="uq_freight_bills_tenant_carrier_bill_number"),
         UniqueConstraint("tenant_id", "workflow_type", "idempotency_key", name="uq_freight_bills_tenant_workflow_idempotency"),
@@ -258,6 +259,7 @@ class FreightBill(Base):
     # Processing state
     status = Column(SAEnum(FreightBillStatus), default=FreightBillStatus.pending)
     confidence_score = Column(Float, nullable=True)
+    risk_score = Column(Integer, nullable=True)
     decision = Column(String(30), nullable=True)
     decision_reason = Column(Text, nullable=True)
     evidence = Column(JSON, nullable=True)
@@ -299,3 +301,13 @@ class AuditLog(Base):
     event = Column(String(80), nullable=False)
     detail = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class ScoringPolicyVersion(Base):
+    __tablename__ = "scoring_policy_versions"
+    tenant_id = Column(String(64), primary_key=True)
+    version = Column(Integer, primary_key=True)
+    config = Column(JSON, nullable=False)
+    created_by = Column(String(120), nullable=False)
+    reason = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

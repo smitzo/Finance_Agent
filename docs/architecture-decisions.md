@@ -63,7 +63,7 @@ Alembic exclusively owns application tables. LangGraph owns its own checkpoint t
 
 ## Confidence policy
 
-The weighted-deduction model is understandable and easy to inspect, but it is heuristic. Alternatives include:
+The weighted-deduction model is understandable and easy to inspect, but it is heuristic. [Versioned tenant policies](scoring-policy.md) retain the existing defaults and separate routing from a configurable monetary-impact review score. Alternatives include:
 
 - a policy matrix where specific code combinations map directly to decisions;
 - a calibrated statistical model trained on reviewer outcomes;

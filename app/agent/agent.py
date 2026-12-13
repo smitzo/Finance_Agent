@@ -42,8 +42,9 @@ from app.db.session import AsyncSessionLocal
 from app.services import audit_context
 from app.services.graph_service import get_graph_service
 from app.agent import rules
-from app.agent.rules import ValidationResult, Finding, compute_confidence
+from app.agent.rules import ValidationResult, Finding
 from app.agent import llm_service
+from app.agent.scoring import ScoringPolicy, default_policy, confidence_score, route_decision, assess_risk
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -76,6 +77,8 @@ class AgentState(TypedDict):
 
     # decision
     confidence: float
+    scoring_policy: dict
+    risk_assessment: dict
     decision: str | None                # auto_approve | flag | dispute
     explanation: str | None
 
@@ -400,32 +403,18 @@ async def decide(state: AgentState) -> dict:
     for f in deduped.values():
         vr.add(f)
 
-    confidence = compute_confidence(vr)
-
-    # Ambiguity penalty: only when more than one contract stayed eligible and
-    # the shipment did not name one.
-    if state.get("contract_ambiguous"):
-        confidence = round(max(0.0, confidence - 0.15), 3)
-
-    # Hard error codes that force a dispute regardless of confidence
-    dispute_codes = {"DUPLICATE_BILL", "UNKNOWN_CARRIER", "WEIGHT_MISMATCH"}
-    hard_error = any(
-        f.code in dispute_codes and f.severity == "error"
-        for f in vr.findings
-    )
-
-    duplicate_error = any(f.code == "DUPLICATE_BILL" and f.severity == "error" for f in vr.findings)
-    if duplicate_error:
-        decision = "reject"
-    elif confidence >= settings.auto_approve_threshold and not vr.errors:
-        decision = "auto_approve"
-    elif confidence <= settings.dispute_threshold or hard_error:
-        decision = "dispute"
-    else:
-        decision = "flag"
+    snapshot = state.get("scoring_policy") or {"version": 0, "config": default_policy(settings).model_dump()}
+    policy = ScoringPolicy.model_validate(snapshot["config"])
+    final_findings = [_finding_to_dict(f) for f in vr.findings]
+    ambiguous = bool(state.get("contract_ambiguous"))
+    confidence = confidence_score(final_findings, policy, ambiguous)
+    decision = route_decision(final_findings, confidence, policy)
+    risk = assess_risk(state.get("bill", {}), final_findings, ambiguous, policy)
 
     audit = [{
         "event": "decision_made",
+        "scoring_policy": snapshot,
+        "risk_assessment": risk,
         "decision": decision,
         "confidence": confidence,
         "error_count": len(vr.errors),
@@ -436,6 +425,8 @@ async def decide(state: AgentState) -> dict:
 
     return {
         "confidence": confidence,
+        "scoring_policy": snapshot,
+        "risk_assessment": risk,
         "decision": decision,
         "audit": audit,
     }

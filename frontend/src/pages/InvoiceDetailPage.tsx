@@ -14,6 +14,7 @@ import { useToast } from "../context/ToastContext";
 import { BillEditDrawer, EDITABLE_STATUSES } from "../features/bills/BillEditDrawer";
 import { FindingsList } from "../features/bills/Findings";
 import { ResolveDisputeModal } from "../features/bills/ResolveDisputeModal";
+import { RiskAssessmentCard } from "../features/scoring/RiskAssessmentCard";
 import { ReviewPanel } from "../features/bills/ReviewPanel";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatDateTime, formatDuration, formatNumber, formatPercent, humanize } from "../lib/format";
@@ -142,6 +143,7 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
         </div>
 
         <div className="grid content-start gap-6">
+          <RiskAssessmentCard evidence={evidence} />
           <Card>
             <CardHeader title="Charges" />
             <CardBody className="grid gap-2 text-sm">

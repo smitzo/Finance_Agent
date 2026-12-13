@@ -4,6 +4,8 @@ FreightFlow AI is a multi-tenant freight-bill audit control tower. It validates 
 
 The repository contains a React operations UI, FastAPI API, Celery worker fleet, Redis queue, PostgreSQL business state and LangGraph checkpoints, Neo4j evidence traversal, Alembic migrations, structured JSON logging, and a comprehensive synthetic demo.
 
+Scoring controls are available under **Settings → Scoring** after applying migrations through `0009_scoring_policy` (`python -m alembic upgrade head`). Existing defaults are preserved; risk scores prioritize review without releasing payment holds. See [Scoring policy](docs/scoring-policy.md).
+
 ## Product capabilities
 
 - Sign up a workspace, invite viewers, users, managers and workspace admins, and sign in with email and password or single sign-on (any OpenID Connect provider); sessions expire and are bound to the workspace.

@@ -531,10 +531,5 @@ def compute_confidence(result: ValidationResult) -> float:
     - Each warning deducts 0.08
     - Genuine contract ambiguity deducts 0.15 separately (applied in decide node)
     """
-    score = 1.0
-    for f in result.findings:
-        if f.severity == "error":
-            score -= 0.25
-        elif f.severity == "warn":
-            score -= 0.08
-    return round(max(0.0, min(1.0, score)), 3)
+    from app.agent.scoring import ScoringPolicy, confidence_score
+    return confidence_score([{"code": f.code, "severity": f.severity} for f in result.findings], ScoringPolicy())

@@ -18,11 +18,14 @@ import { replaceParams } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import type { CompanyInput, PartnerFirm, PartnerInput } from "../types";
 
+import { ScoringPolicyTab } from "../features/scoring/ScoringPolicyTab";
+
 const GSTIN_PATTERN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
 
 export function SettingsPage({ params }: { params?: URLSearchParams }) {
   const { can } = useAuth();
   const tabs = [
+    { id: "scoring", label: "Scoring", icon: <ShieldCheck className="h-4 w-4" /> },
     { id: "profile", label: "My profile", icon: <UserRound className="h-4 w-4" /> },
     { id: "company", label: "Company", icon: <Building2 className="h-4 w-4" /> },
     { id: "partners", label: "CA partners", icon: <Handshake className="h-4 w-4" /> },
@@ -37,6 +40,7 @@ export function SettingsPage({ params }: { params?: URLSearchParams }) {
     <>
       <PageHeader eyebrow="Admin" title="Settings" description="Your account, the company being audited, its chartered-accountant partner and workspace data." />
       <Tabs tabs={tabs} active={tab} onChange={setTab} />
+      {tab === "scoring" ? <ScoringPolicyTab /> : null}
       {tab === "profile" ? <ProfileTab /> : null}
       {tab === "company" ? <CompanyTab /> : null}
       {tab === "partners" ? <PartnersTab /> : null}

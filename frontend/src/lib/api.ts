@@ -1,5 +1,6 @@
 import type {
   AuditEvent,
+  ScoringPolicy, PolicyVersion, PolicyPreview,
   AuthResponse,
   Bill,
   BillInput,
@@ -153,6 +154,10 @@ export type BillQuery = {
 };
 
 export const api = {
+  scoringPolicy: () => request<{ active: PolicyVersion; defaults: ScoringPolicy }>("/scoring-policy"),
+  scoringHistory: () => request<PolicyVersion[]>("/scoring-policy/history"),
+  previewScoring: (config: ScoringPolicy) => request<PolicyPreview>("/scoring-policy/preview", { method: "POST", body: config }),
+  saveScoring: (config: ScoringPolicy, expected_version: number, reason: string) => request<PolicyVersion>("/scoring-policy", { method: "PUT", body: { config, expected_version, reason } }),
   // Auth
   login: (email: string, password: string) =>
     request<AuthResponse>("/auth/login", { method: "POST", auth: false, body: { email, password } }),

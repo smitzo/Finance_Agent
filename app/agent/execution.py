@@ -23,6 +23,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
 from app.services.freight_service import INGEST_ALLOWED_FIELDS, get_bill, persist_result
 from app.services.graph_service import get_graph_service
+from app.services.scoring_policy import active_policy
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -99,6 +100,10 @@ async def claim_bill(bill_id: str, tenant_id: str, thread_id: str, task_id: str 
             .returning(FreightBill.id)
         )
         claimed = result.first() is not None
+        if claimed:
+            fb = await get_bill(db, bill_id, tenant_id)
+            if not (fb.evidence or {}).get("scoring_policy"):
+                fb.evidence = {**(fb.evidence or {}), "scoring_policy": await active_policy(db, tenant_id)}
         await db.commit()
         return claimed
 
@@ -156,6 +161,7 @@ async def process_agent_for_bill(
                 logger.warning("Agent run skipped: bill disappeared after claim")
                 return "skipped"
             bill = bill_payload(fb)
+            policy_snapshot = fb.evidence["scoring_policy"]
             fb.correlation_id = correlation_id
             await db.commit()
 
@@ -168,7 +174,8 @@ async def process_agent_for_bill(
             logger.warning("Graph projection update failed: %s", exc)
 
         agent = await get_agent()
-        async for _ in agent.astream(_initial_state(bill_id, tenant_id, bill), config=config):
+        initial = {**_initial_state(bill_id, tenant_id, bill), "scoring_policy": policy_snapshot}
+        async for _ in agent.astream(initial, config=config):
             pass
         state_snapshot = await agent.aget_state(config)
         interrupted = bool(getattr(state_snapshot, "next", None))

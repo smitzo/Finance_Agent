@@ -60,6 +60,7 @@ SORTS = {
     "bill_number": FreightBill.bill_number,
     "total_amount": FreightBill.total_amount,
     "confidence_score": FreightBill.confidence_score,
+    "risk_score": FreightBill.risk_score,
     "carrier_name": FreightBill.carrier_name,
 }
 
@@ -487,7 +488,7 @@ async def list_freight_bills(
 
     total = (await db.execute(select(func.count()).select_from(FreightBill).where(*conditions))).scalar_one()
     rows = (await db.execute(
-        select(FreightBill).where(*conditions).order_by(order, FreightBill.id.asc()).limit(limit).offset(offset)
+        select(FreightBill).where(*conditions).order_by(order, FreightBill.created_at.asc(), FreightBill.id.asc()).limit(limit).offset(offset)
     )).scalars().all()
     return {"items": [bill_summary(fb) for fb in rows], "total": total, "limit": limit, "offset": offset}
 

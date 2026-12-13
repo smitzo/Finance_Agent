@@ -14,6 +14,10 @@ Financial arithmetic and policy boundaries must be reproducible. The model is us
 
 It is a routing heuristic derived from unique warning/error findings, plus an ambiguity penalty. It is not a statistical probability that the bill is correct.
 
+### How does risk differ from confidence?
+
+Confidence routes the audit using warning/error deductions. Risk ranks review priority using quantified overcharges, their share of invoice value, issue severity and ambiguity. Neither is a probability; risk cannot override payment holds. Tenant admins configure both in Settings → Scoring. See [Scoring policy](scoring-policy.md).
+
 ### Why can a disputed bill finalize without human review?
 
 The current policy treats sufficiently strong deterministic evidence as directly disputable. Only `flag` interrupts. A tenant policy could route all disputes to a human by changing the graph routing and tests.

@@ -73,6 +73,7 @@ export type BillSummary = {
   status: BillStatus;
   decision: string | null;
   confidence_score: number | null;
+  risk_score?: number | null;
   issues: Issue[];
   reviewed_by: string | null;
   created_at: string | null;
@@ -96,6 +97,8 @@ export type RateRow = {
 };
 
 export type BillEvidence = {
+  scoring_policy?: PolicyVersion | null;
+  risk_assessment?: RiskAssessment | null;
   findings?: Issue[];
   chosen_contract?: (Partial<Contract> & { id?: string; matched_rate_row?: RateRow | null }) | null;
   ambiguity_note?: string | null;
@@ -363,3 +366,20 @@ export type Metrics = {
 };
 
 export type HealthStatus = { status: string; [key: string]: unknown };
+
+export type RiskBand = { minimum: number; points: number };
+export type ScoringPolicy = {
+  error_penalty: number; warning_penalty: number; ambiguity_penalty: number;
+  auto_approve_threshold: number; dispute_threshold: number;
+  amount_bands: RiskBand[]; percentage_bands: RiskBand[];
+  error_points: number; warning_points: number; ambiguity_points: number;
+};
+export type PolicyVersion = { version: number; config: ScoringPolicy; created_by: string | null; reason: string; created_at: string | null };
+export type RiskAssessment = {
+  score: number; currency: string; identified_overcharge: number | null; overcharge_percentage: number | null;
+  contributions: { factor: string; value: string | number | boolean | null; points: number }[];
+};
+export type PolicyPreview = {
+  sampled: number; evaluated: number; skipped: number; routing_changed: number; risk_changed: number; note: string;
+  items: { bill_id: string; bill_number: string; before: string; after: string; confidence: number; before_risk: number | null; after_risk: number }[];
+};

@@ -11,6 +11,8 @@ import { Tabs } from "../components/ui/Tabs";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { FindingsList, IssueSummary } from "../features/bills/Findings";
+import { RiskAssessmentCard } from "../features/scoring/RiskAssessmentCard";
+import { Select } from "../components/ui/Input";
 import { ReviewPanel } from "../features/bills/ReviewPanel";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatNumber, formatPercent, formatRelative, humanize } from "../lib/format";
@@ -20,7 +22,8 @@ import type { BillSummary, Issue } from "../types";
 
 export function ExceptionsPage({ params }: { params: URLSearchParams }) {
   const [tab, setTab] = useState(params.get("tab") === "failed" ? "failed" : "review");
-  const review = useAsync(() => api.bills({ status: ["awaiting_review"], sort: "created_at", limit: 200 }), []);
+  const [sort, setSort] = useState("-risk_score");
+  const review = useAsync(() => api.bills({ status: ["awaiting_review"], sort, limit: 200 }), [sort]);
   const failed = useAsync(() => api.bills({ status: ["failed"], sort: "created_at", limit: 200 }), []);
 
   useEffect(() => {
@@ -37,9 +40,10 @@ export function ExceptionsPage({ params }: { params: URLSearchParams }) {
       <PageHeader
         eyebrow="Workspace"
         title="Exceptions"
-        description="Invoices the audit could not clear on its own. Oldest first — decide, and the audit finishes in the background."
+        description="Review held invoices by risk or age. Risk prioritizes investigation; it does not release payment holds."
         actions={<Button variant="secondary" onClick={reloadAll} icon={<RefreshCw className={`h-4 w-4 ${review.loading ? "animate-spin motion-reduce:animate-none" : ""}`} />}>Refresh</Button>}
       />
+      <Select label="Review order" value={sort} onChange={(event) => setSort(event.target.value)}><option value="-risk_score">Highest risk first</option><option value="created_at">Oldest first</option></Select>
       <Tabs
         active={tab}
         onChange={setTab}
@@ -81,7 +85,7 @@ function ReviewQueue({ state, onChanged }: { state: PageState; onChanged: () => 
       <Card className="self-start overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-white/10 dark:text-zinc-400">
           <span>{state.data.total} waiting</span>
-          <span>Exposure {formatCurrency(totalExposure)}</span>
+          <span>Listed invoice value {formatCurrency(totalExposure)}</span>
         </div>
         <ul className="max-h-[70vh] overflow-y-auto">
           {rows.map((row) => {
@@ -95,7 +99,7 @@ function ReviewQueue({ state, onChanged }: { state: PageState; onChanged: () => 
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate font-semibold">{row.bill_number}</p>
+                      <p className="truncate font-semibold">{row.bill_number}</p><span className="text-xs text-slate-500">{row.risk_score == null ? "Not scored" : `Risk ${row.risk_score}/100`}</span>
                       <p className="truncate text-xs text-slate-500 dark:text-zinc-400">{row.carrier_name}</p>
                     </div>
                     <span className="shrink-0 text-right">
@@ -154,6 +158,7 @@ function ReviewQueue({ state, onChanged }: { state: PageState; onChanged: () => 
                   <h3 className="mb-2 text-sm font-semibold">Findings</h3>
                   <FindingsList findings={findings} />
                 </div>
+                <RiskAssessmentCard evidence={bill.evidence ?? {}} />
                 {can("bills:review") ? (
                   <div className="border-t border-slate-200 pt-5 dark:border-white/10">
                     <ReviewPanel

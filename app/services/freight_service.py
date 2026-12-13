@@ -208,11 +208,15 @@ async def persist_result(
         )
 
     fb.confidence_score = confidence
+    fb.risk_score = (state.get("risk_assessment") or {}).get("score")
     fb.decision = decision
     fb.decision_reason = explanation
     existing_evidence = fb.evidence or {}
     result_evidence = {
-        "findings": findings,
+        "findings": list({f["code"]: f for f in findings}.values()),
+        "scoring_policy": state.get("scoring_policy", existing_evidence.get("scoring_policy")),
+        "risk_assessment": state.get("risk_assessment"),
+        "contract_ambiguous": bool(state.get("contract_ambiguous")),
         "chosen_contract": state.get("chosen_contract"),
         "ambiguity_note": state.get("ambiguity_note"),
         "shipment": state.get("shipment"),
@@ -303,6 +307,7 @@ STALE_PENDING_SECONDS = 120
 RESULT_EVIDENCE_KEYS = {
     "findings", "chosen_contract", "ambiguity_note", "shipment", "bols_count",
     "prior_billed_weight", "prior_bill_ids", "graph_anomalies",
+    "scoring_policy", "risk_assessment", "contract_ambiguous",
 }
 
 
@@ -335,6 +340,7 @@ async def reset_for_reaudit(
     fb.status = FreightBillStatus.pending
     fb.decision = None
     fb.confidence_score = None
+    fb.risk_score = None
     fb.decision_reason = None
     fb.reviewer_decision = None
     fb.reviewer_notes = None
