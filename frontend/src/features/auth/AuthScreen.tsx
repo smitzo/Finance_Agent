@@ -86,6 +86,8 @@ export function AuthScreen({
         <ProductPreview />
       </section>
 
+      <IntroVideo />
+
       <section id="platform" className="bg-[#f4f7f6] px-5 py-20 text-slate-950 lg:px-8">
         <div className="mx-auto max-w-7xl">
           <div className="max-w-2xl">
@@ -152,6 +154,63 @@ export function AuthScreen({
         <SignUpForm onSwitch={() => setMode("signin")} />
       </Drawer>
     </div>
+  );
+}
+
+/** The 20-second product intro. Autoplays muted only when the visitor allows motion. */
+function IntroVideo() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const sync = () => setReducedMotion(query.matches);
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (reducedMotion) {
+      video.pause();
+    } else {
+      video.muted = true;
+      video.play().catch(() => undefined);
+    }
+  }, [reducedMotion]);
+
+  const media = `${import.meta.env.BASE_URL}media`;
+  return (
+    <section id="intro" aria-labelledby="intro-title" className="relative px-5 pb-20 lg:px-8 lg:pb-28">
+      <div className="mx-auto max-w-6xl">
+        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-[#d8ff5f]">FreightFlow in 20 seconds</p>
+            <h2 id="intro-title" className="mt-3 max-w-2xl text-2xl font-semibold tracking-tight md:text-3xl">Audited against the contract, held for review, disputed with the carrier.</h2>
+          </div>
+          <p id="intro-summary" className="max-w-sm text-sm leading-6 text-white/60">
+            Sample invoices are checked against contract, shipment and BOL. Clean bills are approved; a GST overcharge is held and a reviewer disputes it.
+          </p>
+        </div>
+        <div className="mt-8 overflow-hidden rounded-[28px] border border-white/10 bg-[#0d1b18] p-2 shadow-[0_40px_120px_rgba(0,0,0,.45)] sm:p-3">
+          <video
+            ref={videoRef}
+            className={`block aspect-video w-full rounded-[20px] bg-[#07110f] ${focusRing}`}
+            src={`${media}/intro.mp4`}
+            poster={`${media}/intro.jpg`}
+            preload="metadata"
+            autoPlay={!reducedMotion}
+            muted
+            loop
+            playsInline
+            controls
+            aria-label="FreightFlow product intro video"
+            aria-describedby="intro-summary"
+          />
+        </div>
+      </div>
+    </section>
   );
 }
 
