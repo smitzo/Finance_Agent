@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -21,14 +21,15 @@ from app.auth import (
     create_session,
     current_tenant,
     hash_password,
-    require_admin,
     require_current_user,
+    require_workspace_owner,
     revoke_user_sessions,
     verify_password,
 )
 from app.config import get_settings
 from app.db.session import get_db
 from app.models.db_models import AppUser, Carrier, Company, FreightBill, UserSession
+from app.services.throttle import SlidingWindowLimiter, client_keys, too_many_requests
 from app.tenancy import normalize_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -220,13 +221,26 @@ async def sso_required(db: AsyncSession, tenant_id: str) -> bool:
 
 
 async def ensure_demo_workspace(db: AsyncSession, tenant_id: str) -> None:
-    """Give an empty demo workspace demo data so a first sign-in has something to show."""
-    if await _workspace_in_use(db, tenant_id):
+    """Fresh demo data at sign-in when the shared demo is empty, broken or old.
+
+    Visitors share the demo workspace, so it is reset on a schedule: whatever
+    one visitor added or deleted lasts at most ``demo_reset_hours``.
+    """
+    from app.services.demo_data_service import demo_workspace_is_stale, reset_demo_workspace
+
+    if await _workspace_in_use(db, tenant_id) and not await demo_workspace_is_stale(
+        db, tenant_id, settings.demo_reset_hours
+    ):
         return
-    from app.services.demo_data_service import load_demo_data
+    result = await reset_demo_workspace(db, tenant_id)
+    if result is not None:
+        await process_demo_data(db, tenant_id, result, "demo-sign-in")
+
+
+async def process_demo_data(db: AsyncSession, tenant_id: str, result: dict, correlation_id: str) -> None:
+    """Project freshly loaded demo data into the graph and queue its bills for audit."""
     from app.worker.tasks import enqueue_bill
 
-    result = await load_demo_data(db, tenant_id)
     try:
         from app.services.graph_service import get_graph_service
 
@@ -235,7 +249,7 @@ async def ensure_demo_workspace(db: AsyncSession, tenant_id: str) -> None:
         logger.warning("Graph build after demo load failed: %s", exc)
     for bill in result["bill_payloads"]:
         try:
-            enqueue_bill(bill["id"], tenant_id, "demo-sign-in")
+            enqueue_bill(bill["id"], tenant_id, correlation_id)
         except Exception as exc:  # re-audit from the app recovers a lost message
             logger.warning("Could not queue demo bill %s: %s", bill["id"], exc)
             break
@@ -243,8 +257,23 @@ async def ensure_demo_workspace(db: AsyncSession, tenant_id: str) -> None:
 
 # ── Sign-up, sign-in, session ────────────────────────────────────────────────
 
+login_client_limiter = SlidingWindowLimiter(settings.login_attempts_per_client, settings.login_client_window_seconds)
+login_failure_limiter = SlidingWindowLimiter(settings.login_failures_per_account, settings.login_failure_window_seconds)
+signup_client_limiter = SlidingWindowLimiter(settings.signups_per_client, settings.signup_window_seconds)
+login_network_limiter = SlidingWindowLimiter(settings.login_attempts_per_network, settings.login_client_window_seconds)
+signup_network_limiter = SlidingWindowLimiter(settings.signups_per_network, settings.signup_window_seconds)
+login_account_limiter = SlidingWindowLimiter(
+    settings.login_failures_per_account_all_clients, settings.login_failure_window_seconds
+)
+
+
 @router.post("/auth/signup", response_model=AuthOut, status_code=201)
-async def signup(payload: SignupIn, db: AsyncSession = Depends(get_db)) -> AuthOut:
+async def signup(payload: SignupIn, request: Request, db: AsyncSession = Depends(get_db)) -> AuthOut:
+    client, network = client_keys(request)
+    if wait := signup_client_limiter.retry_after(client) or signup_network_limiter.retry_after(network):
+        raise too_many_requests(wait)
+    signup_client_limiter.hit(client)
+    signup_network_limiter.hit(network)
     if await _email_taken(db, payload.email):
         raise HTTPException(status_code=409, detail="An account with this email already exists; sign in instead")
     if payload.workspace_id:
@@ -291,8 +320,22 @@ async def signup(payload: SignupIn, db: AsyncSession = Depends(get_db)) -> AuthO
 
 
 @router.post("/auth/login", response_model=AuthOut)
-async def login(payload: LoginIn, db: AsyncSession = Depends(get_db)) -> AuthOut:
+async def login(payload: LoginIn, request: Request, db: AsyncSession = Depends(get_db)) -> AuthOut:
     identifier = payload.email.strip()
+    client, network = client_keys(request)
+    account = identifier.lower()
+    # Failures lock an account for the failing client only, so a stranger
+    # cannot lock the owner out; a looser cap covers all clients together.
+    account_client = f"{account}|{client}"
+    # The demo credentials are public: failures must not lock visitors out.
+    counts_failures = account != settings.demo_username.lower()
+    wait = login_client_limiter.retry_after(client) or login_network_limiter.retry_after(network)
+    if not wait and counts_failures:
+        wait = login_failure_limiter.retry_after(account_client) or login_account_limiter.retry_after(account)
+    if wait:
+        raise too_many_requests(wait)
+    login_client_limiter.hit(client)
+    login_network_limiter.hit(network)
 
     identity = bootstrap_sign_in(identifier, payload.password)
     if identity is not None:
@@ -304,7 +347,11 @@ async def login(payload: LoginIn, db: AsyncSession = Depends(get_db)) -> AuthOut
     user = await user_by_email(db, identifier) if "@" in identifier else None
     valid = await asyncio.to_thread(verify_password, payload.password, user.password_hash if user else _DUMMY_HASH)
     if user is None or not valid or user.status != "active":
+        if counts_failures:
+            login_failure_limiter.hit(account_client)
+            login_account_limiter.hit(account)
         raise HTTPException(status_code=401, detail=_SIGN_IN_FAILED)
+    login_failure_limiter.reset(account_client)
     # Workspace admins keep password sign-in as the fallback if the provider
     # or their provider email ever breaks; everyone else must use SSO.
     if user.role != "admin" and await sso_required(db, user.tenant_id):
@@ -352,11 +399,14 @@ async def current_session(
 
 @router.get("/users", response_model=list[UserOut])
 async def list_users(
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> list[UserOut]:
     rows = (await db.execute(
-        select(AppUser).where(AppUser.tenant_id == tenant_id).order_by(AppUser.created_at.asc())
+        select(AppUser).where(AppUser.tenant_id == tenant_id)
+        .order_by(AppUser.created_at.asc(), AppUser.id.asc()).limit(limit).offset(offset)
     )).scalars().all()
     return [user_out(u) for u in rows]
 
@@ -380,7 +430,7 @@ async def _active_admins(db: AsyncSession, tenant_id: str) -> int:
 async def create_user(
     payload: UserCreateIn,
     db: AsyncSession = Depends(get_db),
-    admin: AuthenticatedUser = Depends(require_admin),
+    admin: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> UserOut:
     tenant_id = admin.tenant_id
     if await _email_taken(db, payload.email):
@@ -414,7 +464,7 @@ async def update_user(
     user_id: str,
     payload: UserUpdateIn,
     db: AsyncSession = Depends(get_db),
-    admin: AuthenticatedUser = Depends(require_admin),
+    admin: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> UserOut:
     user = await _tenant_user(db, admin.tenant_id, user_id)
     changes = payload.model_dump(exclude_unset=True)
@@ -446,7 +496,7 @@ async def update_user(
 async def delete_user(
     user_id: str,
     db: AsyncSession = Depends(get_db),
-    admin: AuthenticatedUser = Depends(require_admin),
+    admin: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> Response:
     user = await _tenant_user(db, admin.tenant_id, user_id)
     if admin.user_id == user.id:

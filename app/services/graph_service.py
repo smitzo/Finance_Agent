@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import json
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Protocol
 
 from sqlalchemy import select
@@ -818,6 +820,21 @@ class GraphService:
 
 
 _graph_service: GraphService | None = None
+_refresh_deferred: ContextVar[bool] = ContextVar("graph_refresh_deferred", default=False)
+
+
+@contextmanager
+def deferred_graph_refresh():
+    """Within this block, per-record graph refreshes are skipped; the caller rebuilds once."""
+    token = _refresh_deferred.set(True)
+    try:
+        yield
+    finally:
+        _refresh_deferred.reset(token)
+
+
+def graph_refresh_deferred() -> bool:
+    return _refresh_deferred.get()
 
 
 def get_graph_service() -> GraphService:

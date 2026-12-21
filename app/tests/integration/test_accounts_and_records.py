@@ -367,3 +367,273 @@ async def test_workspaces_reuse_record_ids_independently(api):
                           m.UserSession, m.AppUser, m.Company):
                 await db.execute(delete(model).where(model.tenant_id == other_workspace))
             await db.commit()
+
+
+DEMO_BASIC = {"Authorization": "Basic ZGVtbzpkZW1v", "X-Tenant-ID": "demo"}  # demo:demo
+
+
+@pytest.mark.asyncio
+async def test_shared_demo_cannot_change_workspace_wide_settings(api):
+    from app.db.session import AsyncSessionLocal
+    from app.models import db_models as m
+    from sqlalchemy import func, select
+
+    email = _email(api, "intruder")
+    refused = [
+        await api.post("/users", headers=DEMO_BASIC, json={
+            "display_name": "Intruder", "email": email, "password": "s3cure-pass", "role": "admin"}),
+        await api.patch("/users/anything", headers=DEMO_BASIC, json={"role": "viewer"}),
+        await api.delete("/users/anything", headers=DEMO_BASIC),
+        await api.put("/company", headers=DEMO_BASIC, json={"legal_name": "Defaced Ltd"}),
+        await api.post("/partner-firms", headers=DEMO_BASIC, json={"name": "Spam LLP"}),
+        await api.patch("/partner-firms/anything", headers=DEMO_BASIC, json={"name": "Spam LLP"}),
+        await api.delete("/partner-firms/anything", headers=DEMO_BASIC),
+        await api.put("/scoring-policy", headers=DEMO_BASIC, json={
+            "config": (await api.get("/scoring-policy", headers=DEMO_BASIC)).json()["defaults"],
+            "expected_version": 0, "reason": "vandalism"}),
+        await api.delete("/admin/data?confirm=DELETE_ALL", headers=DEMO_BASIC),
+    ]
+    assert [r.status_code for r in refused] == [403] * len(refused)
+    assert {r.json()["detail"] for r in refused} == {"Not available in the shared demo workspace"}
+    async with AsyncSessionLocal() as db:
+        assert await db.scalar(select(func.count()).select_from(m.AppUser).where(m.AppUser.email == email)) == 0
+
+    # Browsing and exploring stay available to visitors.
+    assert (await api.get("/users", headers=DEMO_BASIC)).status_code == 200
+    assert (await api.get("/company", headers=DEMO_BASIC)).status_code == 200
+    preview = await api.post("/scoring-policy/preview", headers=DEMO_BASIC,
+                             json=(await api.get("/scoring-policy", headers=DEMO_BASIC)).json()["defaults"])
+    assert preview.status_code == 200, preview.text
+
+
+@pytest.mark.asyncio
+async def test_non_ascii_credentials_are_rejected_not_crashed(api):
+    import base64
+
+    for email in ("jö@example.com", "démo", "日本"):
+        response = await api.post("/auth/login", json={"email": email, "password": "pässword"})
+        assert response.status_code == 401, (email, response.status_code)
+    basic = base64.b64encode("ädmin:pässword".encode()).decode()
+    response = await api.get("/session", headers={"Authorization": f"Basic {basic}", "X-Tenant-ID": "demo"})
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_failed_sign_ins_lock_the_account_but_not_the_demo(api, monkeypatch):
+    from app.api import accounts_routes
+
+    monkeypatch.setattr(accounts_routes.login_failure_limiter, "limit", 3)
+    await _signup(api)
+    email = _email(api, "Asha")
+    for _ in range(3):
+        assert (await api.post("/auth/login", json={"email": email, "password": "wrong-pass"})).status_code == 401
+    locked = await api.post("/auth/login", json={"email": email.upper(), "password": "s3cure-pass"})
+    assert locked.status_code == 429
+    assert int(locked.headers["Retry-After"]) > 0
+    # The lock is for the failing client: the owner elsewhere still signs in.
+    owner = await api.post("/auth/login", headers={"X-Forwarded-For": "203.0.113.7"},
+                           json={"email": email, "password": "s3cure-pass"})
+    assert owner.status_code == 200
+
+    # The public demo identifier never locks: others' typos must not block visitors.
+    for _ in range(5):
+        assert (await api.post("/auth/login", json={"email": "demo", "password": "nope"})).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_sign_in_and_sign_up_are_limited_per_client(api, monkeypatch):
+    from app.api import accounts_routes
+
+    monkeypatch.setattr(accounts_routes.login_client_limiter, "limit", 2)
+    monkeypatch.setattr(accounts_routes.signup_client_limiter, "limit", 1)
+    await _signup(api)
+    second = await api.post("/auth/signup", json={
+        "company_name": "Second Co", "display_name": "Ravi", "email": _email(api, "ravi"), "password": "s3cure-pass"})
+    assert second.status_code == 429
+
+    email = _email(api, "Asha")
+    assert (await api.post("/auth/login", json={"email": email, "password": "s3cure-pass"})).status_code == 200
+    assert (await api.post("/auth/login", json={"email": email, "password": "s3cure-pass"})).status_code == 200
+    assert (await api.post("/auth/login", json={"email": email, "password": "s3cure-pass"})).status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_bulk_ingest_is_capped(api):
+    admin = _auth((await _signup(api))["token"])
+    bills = [
+        {"id": f"{api.workspace}-FB-{i}", "carrier_name": "Konkan Roadways", "bill_number": f"KRW/{i}",
+         "bill_date": "01/06/2025", "lane": "DEL-BOM", "billed_weight_kg": 500, "rate_per_kg": 12,
+         "base_charge": 6000, "fuel_surcharge": 480, "gst_amount": 777.6, "total_amount": 7257.6}
+        for i in range(501)
+    ]
+    response = await api.post("/freight-bills", headers=admin, json=bills)
+    assert response.status_code == 422
+    assert "at most 500" in response.json()["detail"]
+    assert (await api.get("/freight-bills", headers=admin)).json()["total"] == 0
+    assert api.queued == []
+
+
+@pytest.mark.asyncio
+async def test_forged_forwarded_addresses_share_the_network_budget(api, monkeypatch):
+    from app.api import accounts_routes
+
+    monkeypatch.setattr(accounts_routes.login_network_limiter, "limit", 3)
+    statuses = []
+    for i in range(5):
+        # A direct caller controls the first hop; the platform appends the last.
+        forged = {"X-Forwarded-For": f"10.0.0.{i}, 198.51.100.9"}
+        statuses.append((await api.post("/auth/login", headers=forged,
+                                        json={"email": "nobody@example.com", "password": "x"})).status_code)
+    assert statuses == [401, 401, 401, 429, 429]
+
+
+def _bills(api, count: int, **overrides) -> list[dict]:
+    return [
+        {"id": f"{api.workspace}-FB-{i}", "carrier_name": "Konkan Roadways", "bill_number": f"KRW/{i}",
+         "bill_date": f"2025-0{1 + i % 6}-1{i % 9}", "lane": "DEL-BOM", "billed_weight_kg": 500, "rate_per_kg": 12,
+         "base_charge": 6000, "fuel_surcharge": 480, "gst_amount": 777.6, "total_amount": 7257.6 + i, **overrides}
+        for i in range(count)
+    ]
+
+
+async def _member(api, admin: dict, name: str, role: str) -> dict:
+    created = await api.post("/users", headers=admin, json={
+        "display_name": name, "email": _email(api, name), "password": "s3cure-pass", "role": role})
+    assert created.status_code == 201, created.text
+    login = await api.post("/auth/login", json={"email": _email(api, name), "password": "s3cure-pass"})
+    return _auth(login.json()["token"])
+
+
+@pytest.mark.asyncio
+async def test_bulk_bill_actions_report_each_bill(api):
+    from app.db.session import AsyncSessionLocal
+    from app.models.db_models import FreightBill, FreightBillStatus
+
+    admin = _auth((await _signup(api))["token"])
+    bills = _bills(api, 3)
+    assert (await api.post("/freight-bills", headers=admin, json=bills)).json()["accepted"] == 3
+    ids = [b["id"] for b in bills]
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(FreightBill).where(FreightBill.tenant_id == api.workspace, FreightBill.id.in_(ids[:2]))
+                         .values(status=FreightBillStatus.awaiting_review, thread_id="t"))
+        await db.commit()
+
+    user = await _member(api, admin, "ravi", "user")
+    assert (await api.post("/freight-bills/bulk", headers=user, json={"ids": ids, "action": "approve"})).status_code == 403
+    manager = await _member(api, admin, "meera", "manager")
+    assert (await api.post("/freight-bills/bulk", headers=manager, json={"ids": ids, "action": "delete"})).status_code == 403
+
+    result = (await api.post("/freight-bills/bulk", headers=manager,
+                             json={"ids": ids + [ids[0]], "action": "approve", "notes": "Checked"})).json()
+    assert result["succeeded"] == 2 and result["failed"] == 1
+    assert [item["id"] for item in result["items"]] == ids  # duplicates collapse
+    assert not result["items"][2]["ok"] and result["items"][2]["error"]
+
+    deleted = (await api.post("/freight-bills/bulk", headers=admin,
+                              json={"ids": [ids[2], "missing"], "action": "delete"})).json()
+    assert deleted["succeeded"] == 1 and deleted["items"][1]["ok"] is False
+    assert (await api.get("/freight-bills", headers=admin)).json()["total"] == 2
+    assert (await api.post("/freight-bills/bulk", headers=admin,
+                           json={"ids": ["x"] * 201, "action": "reaudit"})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_bulk_record_actions_and_date_filters(api):
+    admin = _auth((await _signup(api))["token"])
+    carriers = []
+    for code, onboarded in (("AAA", "2025-01-10"), ("BBB", "2025-06-10"), ("CCC", "2025-09-10")):
+        response = await api.post("/carriers", headers=admin, json={
+            "name": f"Carrier {code}", "carrier_code": code, "onboarded_on": onboarded})
+        assert response.status_code == 201, response.text
+        carriers.append(response.json()["id"])
+    in_range = (await api.get("/carriers", headers=admin, params={"date_from": "2025-05-01", "date_to": "2025-12-31"})).json()
+    assert {c["id"] for c in in_range["items"]} == set(carriers[1:])
+    assert (await api.get("/carriers", headers=admin, params={"date_from": "soon"})).status_code == 422
+
+    contract = await api.post("/contracts", headers=admin, json={
+        "carrier_id": carriers[0], "effective_date": "2025-01-01", "expiry_date": "2025-03-31", "rate_card": [RATE_ROW]})
+    assert contract.status_code == 201, contract.text
+    in_force = lambda **p: api.get("/contracts", headers=admin, params=p)  # noqa: E731
+    assert (await in_force(date_from="2025-03-01", date_to="2025-04-30")).json()["total"] == 1
+    assert (await in_force(date_from="2025-04-01")).json()["total"] == 0
+
+    viewer = await _member(api, admin, "vik", "viewer")
+    assert (await api.post("/carriers/bulk", headers=viewer, json={"ids": carriers, "action": "delete"})).status_code == 403
+    bad = await api.post("/carriers/bulk", headers=admin, json={"ids": carriers, "action": "set_status", "status": "gone"})
+    assert bad.status_code == 422
+    paused = (await api.post("/carriers/bulk", headers=admin,
+                             json={"ids": carriers, "action": "set_status", "status": "inactive"})).json()
+    assert paused["succeeded"] == 3
+    assert (await api.get("/carriers", headers=admin, params={"status": "inactive"})).json()["total"] == 3
+    # The carrier with a contract stays, with the single-delete reason.
+    removed = (await api.post("/carriers/bulk", headers=admin, json={"ids": carriers, "action": "delete"})).json()
+    assert removed["succeeded"] == 2 and "still used" in removed["items"][0]["error"]
+
+
+@pytest.mark.asyncio
+async def test_metrics_filter_by_period_and_carrier(api):
+    admin = _auth((await _signup(api))["token"])
+    bills = _bills(api, 6)
+    bills[0]["carrier_id"] = None
+    assert (await api.post("/freight-bills", headers=admin, json=bills)).json()["accepted"] == 6
+    everything = (await api.get("/metrics", headers=admin)).json()
+    assert everything["total_bills"] == 6 and sum(m["bills"] for m in everything["monthly"]) == 6
+    assert everything["lanes"][0]["lane"] == "DEL-BOM"
+    window = (await api.get("/metrics", headers=admin, params={"date_from": "2025-02-01", "date_to": "2025-03-31"})).json()
+    assert window["total_bills"] == 2 and [m["month"] for m in window["monthly"]] == ["2025-02", "2025-03"]
+    assert (await api.get("/metrics", headers=admin, params={"date_to": "tomorrow"})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_ingest_quota_and_extra_field_bounds(api, monkeypatch):
+    from app.api import routes
+
+    admin = _auth((await _signup(api))["token"])
+    too_many_fields = _bills(api, 1, **{f"erp_{i}": i for i in range(21)})
+    assert (await api.post("/freight-bills", headers=admin, json=too_many_fields)).status_code == 422
+    huge = _bills(api, 1, erp_note="x" * 5000)
+    assert (await api.post("/freight-bills", headers=admin, json=huge)).status_code == 422
+
+    monkeypatch.setattr(routes.settings, "workspace_bills_per_day", 3)
+    assert (await api.post("/freight-bills", headers=admin, json=_bills(api, 2))).json()["accepted"] == 2
+    over = await api.post("/freight-bills", headers=admin, json=_bills(api, 4)[2:])
+    assert over.status_code == 429 and "per 24 hours" in over.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_client_correlation_ids_are_bounded(api):
+    assert (await api.get("/health", headers={"X-Correlation-ID": "trace-123"})).headers["X-Correlation-ID"] == "trace-123"
+    forged = (await api.get("/health", headers={"X-Correlation-ID": "x" * 100})).headers["X-Correlation-ID"]
+    assert forged != "x" * 100 and len(forged) <= 64
+
+
+@pytest.mark.asyncio
+async def test_demo_reset_replaces_everything_and_seeds_a_team(api, monkeypatch):
+    from sqlalchemy import select
+
+    from app.api import routes
+    from app.db.session import AsyncSessionLocal
+    from app.models.db_models import Carrier, Company
+    from app.worker import tasks
+
+    monkeypatch.setattr(tasks, "enqueue_bill", lambda *args: "task")
+    for path in ("/admin/demo", "/admin/rebuild-graph"):
+        method = api.delete if path == "/admin/demo" else api.post
+        assert (await method(path, headers=DEMO_BASIC)).status_code == 403
+
+    # A visitor's own record (not demo-prefixed) and a missing company do not survive a reset.
+    assert (await api.post("/carriers", headers=DEMO_BASIC, json={"name": "Visit Spam", "carrier_code": "SPAM"})).status_code == 201
+    reset = await api.post("/admin/demo/load", headers=DEMO_BASIC)
+    assert reset.status_code == 202, reset.text
+    async with AsyncSessionLocal() as db:
+        names = set((await db.execute(select(Carrier.name).where(Carrier.tenant_id == "demo"))).scalars())
+        assert "Visit Spam" not in names and names
+        assert (await db.execute(select(Company.id).where(Company.tenant_id == "demo"))).scalars().first()
+    team = (await api.get("/users", headers=DEMO_BASIC)).json()
+    assert {"manager", "user", "viewer"} <= {member["role"] for member in team}
+    assert (await api.post("/auth/login", json={"email": team[0]["email"], "password": ""})).status_code in (401, 422)
+
+    # One reset per interval for everyone.
+    again = await api.post("/admin/demo/load", headers=DEMO_BASIC)
+    assert again.status_code == 429 and int(again.headers["Retry-After"]) > 0
+    assert routes.demo_reset_limiter.retry_after("demo") > 0

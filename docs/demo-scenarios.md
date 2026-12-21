@@ -10,6 +10,10 @@ The demo is deterministic, synthetic, tenant-scoped, and safe to remove independ
 | AI-assisted ambiguity | 40 | 20 known-carrier contract overlaps plus 20 fuzzy-carrier and contract-overlap cases |
 | Edge and control cases | 20 | Exact failures, missing evidence, boundary behavior, and special pricing shapes |
 
+Baseline and AI-assisted bills are dated across February to November 2025, with shipment and delivery a few days before each bill date, so analytics and date filters have a history. Every demo contract covers all of 2025, so the spread changes no outcome. The edge cases stay on 6 August 2025, after the July fuel-surcharge revision, because several of them depend on that date.
+
+The shared demo workspace also has a five-person team (two managers, one of them inactive, two users and a viewer) whose passwords are unusable, so it shows how roles look without adding sign-in identities. Reloading the demo, or signing in when it is older than `DEMO_RESET_HOURS`, deletes every row of the workspace and rebuilds it from this dataset; the reload is limited to one per two minutes across all visitors.
+
 Synthetic IDs use `DEMO-` and `CAR-DEMO` prefixes. Contact addresses use reserved `.example` domains.
 
 ## Edge-case matrix

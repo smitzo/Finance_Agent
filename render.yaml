@@ -52,12 +52,8 @@ services:
       # To use Neo4j AuraDB instead, set GRAPH_BACKEND=neo4j and NEO4J_*.
       - key: GRAPH_BACKEND
         value: memory
-      # The script-only bootstrap admin acts on any workspace over HTTP Basic:
-      # never leave it at admin/admin on a public URL.
-      - key: ADMIN_PASSWORD
-        generateValue: true
-      # demo/demo opens the demo workspace. Set BOOTSTRAP_AUTH_ENABLED=false
-      # to turn off both bootstrap identities.
+      # demo/demo opens the shared demo workspace, which cannot change
+      # workspace-wide settings. Set BOOTSTRAP_AUTH_ENABLED=false to turn it off.
       - key: BOOTSTRAP_AUTH_ENABLED
         value: "true"
       # The Vercel app origin, e.g. https://freightflow.vercel.app (SSO returns here).

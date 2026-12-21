@@ -17,7 +17,23 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 
+def require_database_url() -> None:
+    """Fail with one clear line instead of a localhost connection traceback.
+
+    Without DATABASE_URL the settings fall back to a local development
+    database, which never exists on a hosting platform.
+    """
+    if os.environ.get("DATABASE_URL", "").strip() or (ROOT / ".env").exists():
+        return
+    sys.exit(
+        "serve: DATABASE_URL is not set. Set it to your PostgreSQL connection string "
+        "(on Render: the service's Environment page), then redeploy."
+    )
+
+
 def main() -> None:
+    require_database_url()
+
     from alembic import command
     from alembic.config import Config
 

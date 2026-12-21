@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import and_, case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import FreightBill, FreightBillStatus
@@ -31,19 +31,48 @@ _TOP_EXCEPTIONS_SQL = text("""
         CASE WHEN json_typeof(b.evidence->'findings') = 'array' THEN b.evidence->'findings' ELSE '[]'::json END
     ) AS f(value)
     WHERE b.tenant_id = :tenant_id AND f.value->>'severity' IN ('error', 'warn')
+      AND (CAST(:date_from AS text) IS NULL OR b.bill_date >= CAST(:date_from AS text))
+      AND (CAST(:date_to AS text) IS NULL OR b.bill_date <= CAST(:date_to AS text))
+      AND (CAST(:carrier_id AS text) IS NULL OR b.carrier_id = CAST(:carrier_id AS text))
     GROUP BY 1
     ORDER BY n DESC, code
     LIMIT :limit
 """)
 
 
+_RECOVERED = case(
+    (FreightBill.resolution == "credit_note", FreightBill.total_amount - FreightBill.approved_amount),
+    (FreightBill.resolution == "withdrawn", FreightBill.total_amount),
+    else_=0,
+)
+
+
+def _filters(tenant_id: str, date_from: str | None, date_to: str | None, carrier_id: str | None) -> list:
+    conditions = [FreightBill.tenant_id == tenant_id]
+    if date_from:
+        conditions.append(FreightBill.bill_date >= date_from)
+    if date_to:
+        conditions.append(FreightBill.bill_date <= date_to)
+    if carrier_id:
+        conditions.append(FreightBill.carrier_id == carrier_id)
+    return conditions
+
+
 def _money(value) -> float:
     return round(float(value or 0), 2)
 
 
-async def get_metrics(db: AsyncSession, tenant_id: str | None = None, days: int = 30) -> dict:
+async def get_metrics(
+    db: AsyncSession,
+    tenant_id: str | None = None,
+    days: int = 30,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    carrier_id: str | None = None,
+) -> dict:
+    """Workspace metrics; optional bill-date range (ISO dates) and carrier filters apply to every figure."""
     tenant_id = normalize_tenant_id(tenant_id)
-    scope = FreightBill.tenant_id == tenant_id
+    scope = and_(*_filters(tenant_id, date_from, date_to, carrier_id))
     held = FreightBill.status.in_(HELD_STATUSES)
 
     totals = (await db.execute(select(
@@ -52,11 +81,7 @@ async def get_metrics(db: AsyncSession, tenant_id: str | None = None, days: int 
         func.coalesce(func.sum(FreightBill.total_amount), 0),
         func.coalesce(func.sum(case((FreightBill.status == FreightBillStatus.approved, FreightBill.approved_amount), else_=0)), 0),
         func.coalesce(func.sum(case((held, FreightBill.total_amount), else_=0)), 0),
-        func.coalesce(func.sum(case(
-            (FreightBill.resolution == "credit_note", FreightBill.total_amount - FreightBill.approved_amount),
-            (FreightBill.resolution == "withdrawn", FreightBill.total_amount),
-            else_=0,
-        )), 0),
+        func.coalesce(func.sum(_RECOVERED), 0),
         func.coalesce(func.sum(case(
             ((FreightBill.status == FreightBillStatus.rejected) & FreightBill.resolution.is_(None), FreightBill.total_amount),
             else_=0,
@@ -91,7 +116,9 @@ async def get_metrics(db: AsyncSession, tenant_id: str | None = None, days: int 
 
     top_exceptions = [
         {"code": code, "count": n}
-        for code, n in (await db.execute(_TOP_EXCEPTIONS_SQL, {"tenant_id": tenant_id, "limit": 8})).all()
+        for code, n in (await db.execute(_TOP_EXCEPTIONS_SQL, {
+            "tenant_id": tenant_id, "limit": 8, "date_from": date_from, "date_to": date_to, "carrier_id": carrier_id,
+        })).all()
     ]
 
     carrier_name = func.coalesce(func.max(FreightBill.carrier_name), "Unknown carrier")
@@ -124,8 +151,40 @@ async def get_metrics(db: AsyncSession, tenant_id: str | None = None, days: int 
         )).all()
     ]
 
+    month = func.substr(FreightBill.bill_date, 1, 7)
+    monthly = [
+        {"month": m, "bills": n, "billed_value": _money(value), "approved_value": _money(approved_m),
+         "held": int(h or 0), "recovered_value": _money(recovered_m)}
+        for m, n, value, approved_m, h, recovered_m in (await db.execute(
+            select(
+                month,
+                func.count(),
+                func.coalesce(func.sum(FreightBill.total_amount), 0),
+                func.coalesce(func.sum(case(
+                    (FreightBill.status == FreightBillStatus.approved, FreightBill.approved_amount), else_=0,
+                )), 0),
+                func.sum(case((held, 1), else_=0)),
+                func.coalesce(func.sum(_RECOVERED), 0),
+            )
+            .where(scope, FreightBill.bill_date.is_not(None))
+            .group_by(month).order_by(month)
+        )).all()
+        if m
+    ][-24:]
+
+    lanes = [
+        {"lane": lane, "bills": n, "billed_value": _money(value), "held": int(h or 0)}
+        for lane, n, value, h in (await db.execute(
+            select(FreightBill.lane, func.count(), func.coalesce(func.sum(FreightBill.total_amount), 0),
+                   func.sum(case((held, 1), else_=0)))
+            .where(scope).group_by(FreightBill.lane)
+            .order_by(func.sum(FreightBill.total_amount).desc().nulls_last()).limit(8)
+        )).all()
+    ]
+
     return {
         "tenant_id": tenant_id,
+        "filters": {"date_from": date_from, "date_to": date_to, "carrier_id": carrier_id},
         "total_bills": total,
         "by_status": by_status,
         "by_decision": by_decision,
@@ -142,4 +201,6 @@ async def get_metrics(db: AsyncSession, tenant_id: str | None = None, days: int 
         "top_exceptions": top_exceptions,
         "carriers": carriers,
         "daily": daily,
+        "monthly": monthly,
+        "lanes": lanes,
     }

@@ -6,8 +6,8 @@ The project has durable processes, migrations, queue workers, checkpoints, tenan
 
 ## Priority 0: security and correctness
 
-1. Add service identities for ERP clients, SCIM provisioning from the identity provider, built-in MFA for password-only workspaces, rate-limited sign-in, and disable bootstrap identities in every shared environment.
-2. Terminate TLS, rate-limit endpoints, protect secrets, and add security headers at the edge.
+1. Add service identities for ERP clients, SCIM provisioning from the identity provider, built-in MFA and email verification for password-only workspaces, and a state parameter bound to the browser for SSO sign-in.
+2. Move rate limits from process memory to a shared store (Redis) once the API runs more than one instance, and terminate TLS and protect secrets at the edge.
 3. Model currency and the GST regime (place of supply, IGST/CGST split, HSN/SAC).
 4. Add PostgreSQL row-level security as defense in depth.
 5. Add a transactional outbox so committed work is never lost before queue publication.

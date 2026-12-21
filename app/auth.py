@@ -6,12 +6,12 @@ email belongs to one account, so the workspace comes from the account. A
 session is bound to its workspace, so changing ``X-Tenant-ID`` cannot reach
 another one.
 
-Bootstrap identities from the environment (``ADMIN_USERNAME``/``DEMO_USERNAME``)
-exist for local development, demos and seeding scripts, and are switched off
-with ``BOOTSTRAP_AUTH_ENABLED=false``. The demo identity (``demo``/``demo``)
-signs in to the app as workspace admin of the demo workspace only. The
-bootstrap admin is for scripts: over HTTP Basic it acts on the workspace named
-in ``X-Tenant-ID``.
+The shared demo identity (``DEMO_USERNAME``/``DEMO_PASSWORD``, ``demo``/``demo``
+by default) is the only identity configured from the environment. It signs in
+as workspace admin of the demo workspace only, cannot change workspace-wide
+settings (see ``require_workspace_owner``) and is switched off with
+``BOOTSTRAP_AUTH_ENABLED=false``. There is no environment admin: an admin that
+acts on any workspace over HTTP Basic is not safe on a public deployment.
 
 Roles, each including the ones before it:
 ``viewer`` reads everything;
@@ -108,24 +108,19 @@ def _unauthorized(detail: str = "Invalid authentication credentials") -> HTTPExc
     )
 
 
+def constant_time_equals(supplied: str, expected: str) -> bool:
+    """Compare secrets in constant time; str compare_digest rejects non-ASCII input."""
+    return secrets.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+
 def bootstrap_identity(username: str, password: str, tenant_id: str) -> AuthenticatedUser | None:
-    """Environment identities for local development; None when disabled or wrong."""
+    """The shared demo identity, only for the demo workspace; None when disabled or wrong."""
     if not settings.bootstrap_auth_enabled:
         return None
-    if secrets.compare_digest(username, settings.admin_username) and secrets.compare_digest(
-        password, settings.admin_password
-    ):
-        return AuthenticatedUser(
-            username=username,
-            role="admin",
-            tenant_id=tenant_id,
-            display_name="Administrator",
-            is_bootstrap=True,
-        )
     if (
-        secrets.compare_digest(tenant_id, settings.demo_tenant_id)
-        and secrets.compare_digest(username, settings.demo_username)
-        and secrets.compare_digest(password, settings.demo_password)
+        constant_time_equals(tenant_id, settings.demo_tenant_id)
+        and constant_time_equals(username, settings.demo_username)
+        and constant_time_equals(password, settings.demo_password)
     ):
         return AuthenticatedUser(
             username=username,
@@ -140,7 +135,7 @@ def bootstrap_identity(username: str, password: str, tenant_id: str) -> Authenti
 
 def bootstrap_sign_in(identifier: str, password: str) -> AuthenticatedUser | None:
     """App sign-in for the demo identity, which has no email; it opens the demo workspace."""
-    if secrets.compare_digest(identifier, settings.demo_username):
+    if constant_time_equals(identifier, settings.demo_username):
         return bootstrap_identity(identifier, password, settings.demo_tenant_id)
     return None
 
@@ -247,6 +242,21 @@ def _require(minimum: str):
 require_user = _require("user")
 require_manager = _require("manager")
 require_admin = _require("admin")
+
+DEMO_LOCKED_DETAIL = "Not available in the shared demo workspace"
+
+
+async def require_workspace_owner(user: AuthenticatedUser = Depends(require_admin)) -> AuthenticatedUser:
+    """Admin actions that change what every visitor of the shared demo sees.
+
+    The demo login is public and lands every visitor in the same workspace as
+    workspace admin, so it may browse everything and work invoices and records
+    (which "Use demo data" restores), but not change the team, company,
+    sign-in policy, partner firms or scoring policy, or delete all data.
+    """
+    if user.is_demo:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DEMO_LOCKED_DETAIL)
+    return user
 
 
 async def create_session(db: AsyncSession, user: AuthenticatedUser) -> tuple[str, datetime]:

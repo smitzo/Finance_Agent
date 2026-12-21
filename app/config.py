@@ -41,18 +41,40 @@ class Settings(BaseSettings):
     # Multi-tenancy
     default_tenant_id: str = "default"
 
-    # Workspace accounts use DB users and bearer sessions. The environment
-    # identities below are for local development and seeding scripts only;
-    # set BOOTSTRAP_AUTH_ENABLED=false (and change the passwords) for any
-    # shared deployment.
+    # Workspace accounts use DB users and bearer sessions. The only identity
+    # from the environment is the shared demo login below, restricted to the
+    # demo workspace; BOOTSTRAP_AUTH_ENABLED=false turns it off.
     bootstrap_auth_enabled: bool = True
     session_ttl_hours: int = 12
     reserved_tenant_ids: str = "default,demo,admin,api,www"
     # Comma-separated browser origins allowed to call the API directly. The
     # bundled frontend uses a same-origin /api proxy and needs none.
     cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
-    admin_username: str = "admin"
-    admin_password: str = "admin"
+    # Sign-in throttling, counted per API process. Failed sign-ins lock one
+    # account for the window (the public demo login is exempt); every sign-in
+    # and sign-up attempt also counts against the client address.
+    login_failures_per_account: int = 10
+    login_failure_window_seconds: int = 900
+    login_attempts_per_client: int = 30
+    login_client_window_seconds: int = 300
+    signups_per_client: int = 10
+    signup_window_seconds: int = 3600
+    # Looser budgets per forwarding network (see app/services/throttle.py) and
+    # per account across clients, so forged addresses do not multiply attempts.
+    login_attempts_per_network: int = 300
+    signups_per_network: int = 60
+    login_failures_per_account_all_clients: int = 100
+    # API-wide limits per client per minute, and the request-body cap.
+    api_requests_per_minute: int = 600
+    api_writes_per_minute: int = 120
+    api_network_requests_per_minute: int = 3000
+    max_request_bytes: int = 2_000_000
+    # Bills one workspace may add per rolling 24 hours (protects the shared
+    # queue, database and model budget); the demo workspace has a total cap.
+    workspace_bills_per_day: int = 2000
+    demo_workspace_max_bills: int = 1000
+    # The shared demo is reset to fresh data at sign-in once it is this old.
+    demo_reset_hours: int = 6
     demo_tenant_id: str = "demo"
     demo_username: str = "demo"
     demo_password: str = "demo"

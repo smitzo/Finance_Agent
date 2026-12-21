@@ -45,7 +45,7 @@ Open:
 
 ### Choose a workspace
 
-**Demo login:** sign in with email `demo` and password `demo`. It opens the `demo` workspace (filled with demo data on first sign-in) as workspace admin, so every screen and action is available.
+**Demo login:** sign in with email `demo` and password `demo`. It opens the `demo` workspace (filled with demo data on first sign-in) as workspace admin, so every screen is available. Because every visitor shares that workspace, the demo cannot change the team, company profile, sign-in policy, partner firms or scoring policy, or delete all data (`403`); invoices, reviews, records, scoring previews and **Use demo data** (which restores it) still work.
 
 To use your own workspace, choose **Create a workspace** and enter your company name, your name, work email and a password. You become its workspace admin and invite people on the **Team** page. Everyone signs in with their email and password alone: an email belongs to one account, and the workspace comes from the account. Sessions last 12 hours, are stored only as hashes, and are bound to their workspace; a session sent with another workspace's `X-Tenant-ID` is refused with `403`.
 
@@ -56,7 +56,7 @@ To use your own workspace, choose **Create a workspace** and enter your company 
 | Manager | Also decide exceptions, re-audit, resolve disputes and maintain carriers, contracts and shipments, including deletes |
 | Workspace admin | Also manage the team, company, partner firms and sign-in policy, delete invoices and run admin tools |
 
-The bootstrap identities exist for local development, demos and seeding scripts (`BOOTSTRAP_AUTH_ENABLED=true`, the default): `demo` / `demo` for the app, and `admin` / `admin` for scripts over HTTP Basic, acting on the workspace named in `X-Tenant-ID`. Set `BOOTSTRAP_AUTH_ENABLED=false` and change both passwords for any shared deployment. The demo-login hint on the sign-in screen appears in Vite dev mode and the Compose build (`VITE_SHOW_DEV_ACCOUNTS`), not in other frontend builds.
+The only identity configured from the environment is the shared demo login, `demo` / `demo` (`DEMO_USERNAME` / `DEMO_PASSWORD`), which opens the demo workspace and cannot change workspace-wide settings; `BOOTSTRAP_AUTH_ENABLED=false` turns it off. There is no environment admin account: every admin is a workspace account. The demo-login hint on the sign-in screen appears in Vite dev mode and builds with `VITE_SHOW_DEV_ACCOUNTS=true`.
 
 ### Single sign-on
 
@@ -72,11 +72,11 @@ TOKEN=$(curl -s -X POST http://localhost:8000/auth/login \
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/session
 ```
 
-Bootstrap identities may also use HTTP Basic (`curl -u demo:demo -H 'X-Tenant-ID: demo' ...`), as the examples below do; workspace users always sign in for a bearer token.
+The demo identity may also use HTTP Basic (`curl -u demo:demo -H 'X-Tenant-ID: demo' ...`), as the examples below do; workspace users always sign in for a bearer token.
 
 ## Run the comprehensive full-stack demo
 
-Sign in with `demo` / `demo`; the demo workspace is filled on first sign-in. **Use demo data** on the overview reloads it. Wait for workers to drain the queue.
+Sign in with `demo` / `demo`; the shared demo workspace holds 120 invoices dated across 2025 and a five-person team (managers, users and a viewer) and is filled on first sign-in. Visitors share it, so it is reset completely (every row, not only demo records) at the first sign-in after `DEMO_RESET_HOURS`, and **Use demo data** resets it on demand at most once every two minutes for everyone. Wait for workers to drain the queue.
 
 CLI equivalent:
 
@@ -158,7 +158,9 @@ This is an explainable routing heuristic, not a probability model. Production th
 
 ## API essentials
 
-Every business endpoint needs `Authorization: Bearer <token>` (or HTTP Basic for bootstrap identities) and is scoped to the caller's workspace. Roles are viewer, user, manager and admin, as in the table above. Lists return `{items, total, limit, offset}` (`limit` up to 500). The full contract is in OpenAPI at `/docs`.
+Every business endpoint needs `Authorization: Bearer <token>` (or HTTP Basic for the demo identity) and is scoped to the caller's workspace. Roles are viewer, user, manager and admin, as in the table above. Lists return `{items, total, limit, offset}` (`limit` up to 500). The full contract is in OpenAPI at `/docs`.
+
+Requests are rate limited per client (`429` with `Retry-After`; health checks are exempt): 600 a minute, 120 writes a minute, with smaller budgets for ingest, bulk actions, scoring previews and demo resets. Bodies over 2 MB get `413`. A workspace adds at most 2,000 invoices per 24 hours, and the shared demo holds at most 1,000.
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -167,22 +169,24 @@ Every business endpoint needs `Authorization: Bearer <token>` (or HTTP Basic for
 | `POST` | `/auth/oidc/exchange` | Trade the one-time SSO ticket for a session |
 | `GET` | `/session` | Read the signed-in identity, role and workspace |
 | `GET/POST` `PATCH/DELETE` | `/users`, `/users/{id}` | Team members and roles (admin) |
-| `POST` | `/freight-bills` | Ingest one bill or an array and queue work |
+| `POST` | `/freight-bills` | Ingest one bill or an array (at most 500) and queue work |
 | `GET` | `/freight-bills` | Filter by `status` (comma list), `q`, `carrier_id`, `shipment_reference`, `date_from`, `date_to`; `sort` such as `-created_at` |
 | `GET/PATCH/DELETE` | `/freight-bills/{id}` | Read full evidence; correct a held, rejected or failed bill (re-audits it); delete |
 | `POST` | `/freight-bills/{id}/reaudit` | Run a fresh audit |
 | `POST` | `/review/{id}` | Submit `approve`, `dispute`, or `reject` (`409` if already decided) |
 | `POST` | `/freight-bills/{id}/resolve-dispute` | Close a dispute: `credit_note` (with `approved_amount`), `withdrawn` or `upheld` |
 | `GET` | `/freight-bills/{id}/audit` | Ordered audit events with their actor |
-| `GET/POST`, `GET/PATCH/DELETE` | `/carriers`, `/contracts`, `/shipments` and `/{id}` | Master data; deletes that would orphan records return `409` |
+| `GET/POST`, `GET/PATCH/DELETE` | `/carriers`, `/contracts`, `/shipments` and `/{id}` | Master data; lists take `q`, `status`, `carrier_id` and `date_from`/`date_to` (onboarded, in force, shipped); deletes that would orphan records return `409` |
+| `POST` | `/freight-bills/bulk` | `approve`, `dispute`, `reject`, `reaudit` (manager) or `delete` (admin) up to 200 `ids`, with a result per id |
+| `POST` | `/carriers/bulk`, `/contracts/bulk`, `/shipments/bulk` | `delete` or `set_status` up to 200 `ids` with the single-record rules |
 | `POST`, `PATCH/DELETE` | `/shipments/{id}/bols`, `/bols/{id}` | Bills of lading |
 | `GET/PUT` | `/company` | Workspace company profile and audit partner |
 | `GET/POST`, `PATCH/DELETE` | `/partner-firms`, `/partner-firms/{id}` | Audit partner firms |
-| `GET` | `/metrics` | Counts plus billed, approved, held, recovered and rejected value, automation rate, backlog age, top exceptions, carrier totals and a 30-day series |
+| `GET` | `/metrics` | Counts plus billed, approved, held, recovered and rejected value, automation rate, backlog age, top exceptions, carrier and lane totals, monthly and 30-day series; `date_from`, `date_to` (bill date) and `carrier_id` filter every figure |
 | `GET` | `/review-queue` | Oldest-first review cases (kept for API clients) |
 | `POST` | `/admin/rebuild-graph` | Rebuild the workspace projection |
-| `POST` | `/admin/demo/load` | Load and queue the 120-bill demo |
-| `DELETE` | `/admin/demo` | Remove only demo-prefixed records |
+| `POST` | `/admin/demo/load` | Load and queue the 120-bill demo (in the shared demo: a full reset) |
+| `DELETE` | `/admin/demo` | Remove only demo-prefixed records (not in the shared demo) |
 | `DELETE` | `/admin/data?confirm=DELETE_ALL` | Remove all of the workspace's application data |
 | `GET` | `/health`, `/health/db`, `/health/graph` | Liveness and dependency probes |
 
@@ -240,15 +244,20 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `CELERY_RESULT_BACKEND` | `redis://localhost:6379/1` | Short-lived task results |
 | `CELERY_CONCURRENCY` | `4` in Compose command | Worker child count |
 | `CHECKPOINT_POOL_SIZE` | `5` | Per-worker-process checkpoint pool cap |
-| `DEFAULT_TENANT_ID` | `default` | Workspace for bootstrap Basic requests without `X-Tenant-ID` |
-| `BOOTSTRAP_AUTH_ENABLED` | `true` | Accept the environment identities below; disable for shared deployments |
+| `DEFAULT_TENANT_ID` | `default` | Workspace for tenant-less scripts and seed data |
+| `BOOTSTRAP_AUTH_ENABLED` | `true` | Accept the shared demo login (`DEMO_USERNAME`/`DEMO_PASSWORD`) |
+| `DEMO_RESET_HOURS` | `6` | Age after which the next demo sign-in resets the shared demo |
 | `SESSION_TTL_HOURS` | `12` | Bearer session lifetime |
+| `LOGIN_FAILURES_PER_ACCOUNT` / `LOGIN_FAILURE_WINDOW_SECONDS` | `10` / `900` | Failed sign-ins that lock an account for the failing client (`429`), so others cannot lock the owner out; `LOGIN_FAILURES_PER_ACCOUNT_ALL_CLIENTS` (`100`) caps all clients together. The demo login is exempt. Counted per API process |
+| `LOGIN_ATTEMPTS_PER_CLIENT` / `SIGNUPS_PER_CLIENT` | `30` per 5 min / `10` per hour | Sign-in and sign-up attempts per client address; looser `*_PER_NETWORK` budgets count the last forwarding hop, which a caller cannot forge |
+| `API_REQUESTS_PER_MINUTE` / `API_WRITES_PER_MINUTE` | `600` / `120` | API-wide per-client limits (`API_NETWORK_REQUESTS_PER_MINUTE`, `3000`, per forwarding hop) |
+| `MAX_REQUEST_BYTES` | `2000000` | Request-body cap (`413`) |
+| `WORKSPACE_BILLS_PER_DAY` / `DEMO_WORKSPACE_MAX_BILLS` | `2000` / `1000` | Invoices a workspace may add per 24 hours; total held by the shared demo |
 | `CORS_ALLOWED_ORIGINS` | Vite dev origins | Browser origins allowed to call the API directly (the bundled UI uses its `/api` proxy) |
-| `ADMIN_USERNAME/PASSWORD` | `admin/admin` | Bootstrap admin for scripts (HTTP Basic) |
 | `OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET/REDIRECT_URI` | empty | OpenID Connect single sign-on; enabled when issuer, client ID and redirect URI are set |
 | `OIDC_PROVIDER_NAME` / `OIDC_SCOPES` | `SSO` / `openid email profile` | Button label and requested scopes |
 | `FRONTEND_URL` | `http://127.0.0.1:3000` | App origin the SSO callback returns to |
-| `DEMO_TENANT_ID/USERNAME/PASSWORD` | `demo/demo/demo` | Demo login: workspace admin of the demo workspace only |
+| `DEMO_TENANT_ID/USERNAME/PASSWORD` | `demo/demo/demo` | Demo login: workspace admin of the demo workspace only, without workspace-wide settings changes |
 | `GRAPH_BACKEND` | `neo4j` | `neo4j` or test/local `memory` |
 | `NEO4J_URI/USER/PASSWORD/DATABASE` | environment-specific | Graph connection |
 | `OPENAI_API_KEY` | empty | Optional; without it every model path uses its deterministic fallback |
@@ -268,7 +277,7 @@ See `.env.example` for logging, circuit-breaker, graph-pool, and other settings.
 The hosted setup keeps the static frontend on Vercel, runs the API and one Celery worker together in a free Render web service, queues on a free Render Key Value, and stores data in a free Neon PostgreSQL database. The browser keeps calling same-origin `/api`: `vercel.json` rewrites it to the Render service, so no CORS configuration is needed and preview deployments work too.
 
 1. **Neon:** create a project (region close to Render's, e.g. AWS Singapore) and copy the **direct** connection string (not the `-pooler` host), e.g. `postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
-2. **Render:** *New → Blueprint*, select this repository; `render.yaml` creates `freightflow-api` and `freightflow-queue`. Enter `DATABASE_URL` (step 1), `FRONTEND_URL` (your Vercel origin) and optionally `OPENAI_API_KEY`. Each start runs `alembic upgrade head` and the checkpoint setup before serving (`scripts/render_start.sh`), and `ADMIN_PASSWORD` is generated.
+2. **Render:** *New → Blueprint*, select this repository; `render.yaml` creates `freightflow-api` and `freightflow-queue`. Enter `DATABASE_URL` (step 1), `FRONTEND_URL` (your Vercel origin) and optionally `OPENAI_API_KEY`. Each start runs `alembic upgrade head` and the checkpoint setup before serving (`scripts/render_start.sh`).
 3. **Check:** `curl https://freightflow-api.onrender.com/health/db`. If Render assigned a different hostname, put it in the `vercel.json` rewrite destination.
 4. **Vercel:** leave `VITE_API_BASE` unset (it defaults to `/api`); set `VITE_SHOW_DEV_ACCOUNTS=true` to show the `demo` / `demo` hint. Push to redeploy, then sign in with `demo` / `demo`.
 
@@ -443,5 +452,5 @@ docker-compose.yml       Complete local topology
 - [Edge cases and failure handling](docs/edge-cases.md)
 - [Improvement and scaling roadmap](docs/improvements.md)
 - [Frequently asked questions](docs/faq.md)
-- [Frontend-only product demonstration](docs/frontend-only-demo.md)
+- [Landing-page interactive demo](docs/frontend-only-demo.md)
 - [Demo scenario catalogue](docs/demo-scenarios.md)

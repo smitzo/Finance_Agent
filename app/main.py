@@ -21,6 +21,7 @@ from app.api.scoring_routes import router as scoring_router
 from app.config import get_settings
 from app.db.session import AsyncSessionLocal, database_url, engine
 from app.observability import configure_logging, correlation_middleware
+from app.services.throttle import RateLimitMiddleware
 from app.services.graph_service import get_graph_service
 
 settings = get_settings()
@@ -49,6 +50,15 @@ app = FastAPI(
     title=settings.app_name,
     description="Freight bill processing system with LangGraph agent and human-in-the-loop review",
     version="1.0.0",
+)
+
+# Innermost of the middleware below: CORS and correlation headers still wrap a 429.
+app.add_middleware(
+    RateLimitMiddleware,
+    requests_per_minute=settings.api_requests_per_minute,
+    writes_per_minute=settings.api_writes_per_minute,
+    network_requests_per_minute=settings.api_network_requests_per_minute,
+    max_body_bytes=settings.max_request_bytes,
 )
 
 _cors_origins = [o.strip() for o in settings.cors_allowed_origins.split(",") if o.strip()]
@@ -85,6 +95,12 @@ async def startup() -> None:
         graph_service = get_graph_service()
         await graph_service.build(db, settings.default_tenant_id)
         logger.info("Startup: graph built successfully for tenant=%s", settings.default_tenant_id)
+        try:
+            from app.services.demo_data_service import purge_expired_auth_rows
+
+            await purge_expired_auth_rows(db)
+        except Exception as exc:  # housekeeping must not block startup
+            logger.warning("Startup: could not purge expired sessions: %s", exc)
 
 
 @app.on_event("shutdown")

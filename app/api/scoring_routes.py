@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.agent.scoring import ScoringPolicy, assess_risk, confidence_score, default_policy, route_decision
-from app.auth import AuthenticatedUser, current_tenant, require_admin
+from app.auth import AuthenticatedUser, current_tenant, require_admin, require_workspace_owner
 from app.db.session import get_db
 from app.models.db_models import FreightBill, ScoringPolicyVersion
 from app.services.scoring_policy import active_policy, activate_policy, policy_view
@@ -33,7 +33,7 @@ async def policy_history(limit: int = Query(50, ge=1, le=200), db=Depends(get_db
 
 
 @router.put("")
-async def save_policy(payload: PolicyChange, db=Depends(get_db), user: AuthenticatedUser = Depends(require_admin)):
+async def save_policy(payload: PolicyChange, db=Depends(get_db), user: AuthenticatedUser = Depends(require_workspace_owner)):
     return await activate_policy(db, user.tenant_id, payload.config, payload.expected_version,
                                  user.username, payload.reason)
 

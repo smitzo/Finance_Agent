@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import uuid
 from logging.handlers import RotatingFileHandler
@@ -79,6 +80,9 @@ def new_correlation_id() -> str:
     return uuid.uuid4().hex
 
 
+_CORRELATION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
 def current_correlation_id() -> str:
     return str(get_contextvars().get("correlation_id") or new_correlation_id())
 
@@ -86,7 +90,10 @@ def current_correlation_id() -> str:
 async def correlation_middleware(request: Request, call_next):
     """Bind request metadata and return the correlation ID to API clients."""
     clear_contextvars()
-    correlation_id = request.headers.get("X-Correlation-ID") or new_correlation_id()
+    # A client may pass its own ID for tracing, but only a short plain token:
+    # it is echoed back, logged and stored on bills.
+    supplied = request.headers.get("X-Correlation-ID", "")
+    correlation_id = supplied if _CORRELATION_ID.fullmatch(supplied) else new_correlation_id()
     bind_contextvars(
         correlation_id=correlation_id,
         http_method=request.method,

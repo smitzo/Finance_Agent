@@ -60,7 +60,7 @@ Deductions and thresholds are configurable per company in Settings → Scoring, 
 
 PostgreSQL is the source of truth for business and workflow state. Neo4j is a derived traversal store. Redis transports work but is not the workflow record. LangGraph checkpoints are durable execution state, not a replacement for the product tables.
 
-Workspaces sign up, invite their team as viewers, users, managers or workspace admins, and sign in with email and password or single sign-on; sessions are bound to their workspace. The `demo/demo` demo login and the `admin/admin` scripting identity remain for local development and demos and must be disabled for shared deployments. See [Improvement and scaling roadmap](improvements.md).
+Workspaces sign up, invite their team as viewers, users, managers or workspace admins, and sign in with email and password or single sign-on; sessions are bound to their workspace. The public `demo/demo` login opens only the shared demo workspace, which resets on a schedule; there is no environment admin identity. See [Improvement and scaling roadmap](improvements.md).
 
 ## Success criteria
 

@@ -8,26 +8,35 @@ need reviewer; deletes and admin tools need admin.
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import parse_bill_date
-from app.auth import AuthenticatedUser, current_tenant, require_admin, require_manager, require_user
+from app.auth import (
+    AuthenticatedUser,
+    current_tenant,
+    require_admin,
+    require_manager,
+    require_user,
+    require_workspace_owner,
+)
+from app.config import get_settings
 from app.db.session import get_db
 from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
 from app.observability import current_correlation_id
 from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workflow
 from app.services.admin_data_service import clear_all_data
 from app.services.bill_views import bill_detail, bill_summary
-from app.services.demo_data_service import clear_demo_data, load_demo_data
+from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
 from app.services.freight_service import (
     BillNotFound,
     InvalidBillState,
@@ -40,11 +49,13 @@ from app.services.freight_service import (
     list_review_queue,
     reset_for_reaudit,
 )
-from app.services.graph_service import get_graph_service
+from app.services.graph_service import deferred_graph_refresh, get_graph_service, graph_refresh_deferred
+from app.services.throttle import SlidingWindowLimiter
 from app.services.metrics_service import get_metrics
 from app.worker.tasks import enqueue_bill, enqueue_review_resume
 
 logger = logging.getLogger(__name__)
+settings = get_settings()
 router = APIRouter()
 
 EDITABLE_STATUSES = {
@@ -63,6 +74,10 @@ SORTS = {
     "risk_score": FreightBill.risk_score,
     "carrier_name": FreightBill.carrier_name,
 }
+
+
+MAX_EXTRA_FIELDS = 20
+MAX_EXTRA_BYTES = 4000
 
 
 class FreightBillIn(BaseModel):
@@ -84,6 +99,19 @@ class FreightBillIn(BaseModel):
     fuel_surcharge: float = Field(ge=0)
     gst_amount: float = Field(ge=0)
     total_amount: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def bound_extra_fields(self) -> "FreightBillIn":
+        # Extra ERP fields are kept as evidence; bound them so a payload cannot
+        # be used to fill the database.
+        extra = self.model_extra or {}
+        if len(extra) > MAX_EXTRA_FIELDS:
+            raise ValueError(f"At most {MAX_EXTRA_FIELDS} extra fields per bill")
+        if any(len(key) > 64 for key in extra):
+            raise ValueError("Extra field names must be at most 64 characters")
+        if len(json.dumps(extra, default=str)) > MAX_EXTRA_BYTES:
+            raise ValueError(f"Extra fields must total at most {MAX_EXTRA_BYTES} characters")
+        return self
 
     @field_validator("bill_date", mode="before")
     @classmethod
@@ -283,20 +311,36 @@ async def list_workflows() -> list[dict]:
 async def rebuild_graph(
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
-    _: AuthenticatedUser = Depends(require_admin),
+    _: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     graph_service = get_graph_service()
     await graph_service.build(db, tenant_id)
     return {"status": "ok", "tenant_id": tenant_id, "message": "Graph rebuilt from database"}
 
 
+demo_reset_limiter = SlidingWindowLimiter(1, 120)
+
+
 @router.post("/admin/demo/load", status_code=202, tags=["Admin"], summary="Load and process demo data")
 async def load_and_process_demo_data(
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
-    _: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_admin),
 ) -> dict:
-    result = await load_demo_data(db, tenant_id)
+    if user.is_demo:
+        # The shared demo resets completely, and at most once per interval for
+        # everyone, so one visitor cannot keep wiping what others are doing.
+        if wait := demo_reset_limiter.allow(tenant_id):
+            raise HTTPException(
+                status_code=429,
+                detail=f"The demo was reset moments ago. Try again in {wait} seconds.",
+                headers={"Retry-After": str(wait)},
+            )
+        result = await reset_demo_workspace(db, tenant_id)
+        if result is None:
+            raise HTTPException(status_code=409, detail="The demo is being reset; refresh in a few seconds.")
+    else:
+        result = await load_demo_data(db, tenant_id)
 
     graph_service = get_graph_service()
     await graph_service.build(db, tenant_id)
@@ -314,7 +358,7 @@ async def load_and_process_demo_data(
         "status": "processing",
         "message": (
             f"Demo data loaded and {len(result['bill_payloads'])} freight bills queued. "
-            "Open logs/app.log to watch deterministic and LLM paths."
+            "Audits finish over the next minute or two."
         ),
         "loaded": result["loaded"],
         "removed_before_load": result["removed"],
@@ -338,7 +382,7 @@ async def load_and_process_demo_data(
 async def remove_demo_data(
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
-    _: AuthenticatedUser = Depends(require_admin),
+    _: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     removed = await clear_demo_data(db, tenant_id)
     graph_service = get_graph_service()
@@ -355,7 +399,7 @@ async def remove_all_data(
     confirm: str | None = None,
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
-    _: AuthenticatedUser = Depends(require_admin),
+    _: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     if confirm != "DELETE_ALL":
         raise HTTPException(
@@ -373,6 +417,37 @@ async def remove_all_data(
     }
 
 
+# One request stays well inside a request timeout; the operator app sends 200.
+MAX_BULK_BILLS = 500
+
+
+async def _check_bill_quota(db: AsyncSession, tenant_id: str, adding: int) -> None:
+    """Bound how many bills one workspace can add: they share the queue, database and model budget."""
+    if tenant_id == settings.demo_tenant_id:
+        total = (await db.execute(
+            select(func.count()).select_from(FreightBill).where(FreightBill.tenant_id == tenant_id)
+        )).scalar_one()
+        if total + adding > settings.demo_workspace_max_bills:
+            raise HTTPException(
+                status_code=422,
+                detail=f"The shared demo holds at most {settings.demo_workspace_max_bills} invoices. "
+                       "Create your own workspace to import more.",
+            )
+        return
+    since = datetime.utcnow() - timedelta(days=1)
+    recent = (await db.execute(
+        select(func.count()).select_from(FreightBill)
+        .where(FreightBill.tenant_id == tenant_id, FreightBill.created_at >= since)
+    )).scalar_one()
+    if recent + adding > settings.workspace_bills_per_day:
+        raise HTTPException(
+            status_code=429,
+            detail=f"A workspace can add up to {settings.workspace_bills_per_day} invoices per 24 hours "
+                   f"({recent} added so far). Try the rest later.",
+            headers={"Retry-After": "3600"},
+        )
+
+
 @router.post("/freight-bills", status_code=202)
 async def ingest_freight_bill(
     payload: FreightBillIn | list[FreightBillIn],
@@ -380,6 +455,7 @@ async def ingest_freight_bill(
     tenant_id: str = Depends(current_tenant),
     _: AuthenticatedUser = Depends(require_user),
 ) -> dict:
+    await _check_bill_quota(db, tenant_id, 1 if isinstance(payload, FreightBillIn) else len(payload))
     # Backward-compatible single ingest
     if isinstance(payload, FreightBillIn):
         result = await _ingest_one_bill(payload, db, tenant_id)
@@ -394,6 +470,11 @@ async def ingest_freight_bill(
     # Bulk ingest
     if not payload:
         raise HTTPException(status_code=400, detail="Payload list is empty")
+    if len(payload) > MAX_BULK_BILLS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Send at most {MAX_BULK_BILLS} bills per request ({len(payload)} received); split the batch.",
+        )
 
     results: list[dict] = []
     accepted_bill_items: list[dict] = []
@@ -412,11 +493,12 @@ async def ingest_freight_bill(
             await db.rollback()
             failed_id = item.id or "unknown"
             logger.exception("[%s] Bulk ingest failed: %s", failed_id, exc)
+            # Internal error text can expose SQL or schema details; the log has it.
             results.append({
                 "id": failed_id,
                 "accepted": False,
                 "status": "error",
-                "error": str(exc),
+                "error": f"This bill could not be stored. Reference: {current_correlation_id()}",
             })
 
     accepted = sum(1 for r in results if r.get("accepted"))
@@ -445,6 +527,7 @@ async def list_freight_bills(
     shipment_reference: str | None = None,
     date_from: str | None = Query(None, description="Bill date from (inclusive)"),
     date_to: str | None = Query(None, description="Bill date to (inclusive)"),
+    resolved: bool | None = Query(None, description="Only bills whose dispute was resolved (true) or not (false)"),
     sort: str = "-created_at",
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -472,6 +555,8 @@ async def list_freight_bills(
         conditions.append(FreightBill.carrier_id == carrier_id)
     if shipment_reference:
         conditions.append(FreightBill.shipment_reference == shipment_reference)
+    if resolved is not None:
+        conditions.append(FreightBill.resolution.is_not(None) if resolved else FreightBill.resolution.is_(None))
     for value, op in ((date_from, "ge"), (date_to, "le")):
         if value:
             parsed = parse_bill_date(value)
@@ -583,10 +668,11 @@ async def delete_freight_bill(
     await db.delete(fb)
     await db.commit()
     logger.info("[%s] Freight bill deleted by %s", bill_id, user.username)
-    try:
-        await get_graph_service().build(db, user.tenant_id)
-    except Exception as exc:
-        logger.warning("Graph projection refresh failed: %s", exc)
+    if not graph_refresh_deferred():
+        try:
+            await get_graph_service().build(db, user.tenant_id)
+        except Exception as exc:
+            logger.warning("Graph projection refresh failed: %s", exc)
     return Response(status_code=204)
 
 
@@ -722,11 +808,13 @@ def _actor(event: str, detail: dict | None) -> str:
 @router.get("/freight-bills/{bill_id}/audit")
 async def get_audit_log(
     bill_id: str,
+    limit: int = Query(500, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> list[dict]:
+    """Oldest first, at most `limit` entries."""
     await _tenant_bill(db, tenant_id, bill_id)
-    entries = await get_audit_entries(db, bill_id, tenant_id)
+    entries = await get_audit_entries(db, bill_id, tenant_id, limit=limit)
     return [
         {"event": e.event, "detail": e.detail, "actor": _actor(e.event, e.detail), "created_at": e.created_at}
         for e in entries
@@ -735,7 +823,63 @@ async def get_audit_log(
 
 @router.get("/metrics")
 async def metrics(
+    date_from: str | None = Query(None, description="Bill date from (inclusive)"),
+    date_to: str | None = Query(None, description="Bill date to (inclusive)"),
+    carrier_id: str | None = Query(None, max_length=80),
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> dict:
-    return await get_metrics(db, tenant_id)
+    dates = []
+    for value in (date_from, date_to):
+        parsed = parse_bill_date(value) if value else None
+        if value and parsed is None:
+            raise HTTPException(status_code=422, detail=f"Invalid date '{value}'")
+        dates.append(parsed.isoformat() if parsed else None)
+    return await get_metrics(db, tenant_id, date_from=dates[0], date_to=dates[1], carrier_id=carrier_id)
+
+
+
+# ── Bulk actions ─────────────────────────────────────────────────────────────
+
+MAX_BULK_ACTION_IDS = 200
+
+
+class BulkBillsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=MAX_BULK_ACTION_IDS)
+    action: Literal["approve", "dispute", "reject", "reaudit", "delete"]
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+@router.post("/freight-bills/bulk", tags=["Bulk actions"])
+async def bulk_freight_bills(
+    payload: BulkBillsIn,
+    db: AsyncSession = Depends(get_db),
+    user: AuthenticatedUser = Depends(require_manager),
+) -> dict:
+    """Apply one action to many bills with the single-bill rules; each id reports its own result."""
+    if payload.action == "delete" and not user.has_role("admin"):
+        raise HTTPException(status_code=403, detail="Admin role required")
+    items = []
+    with deferred_graph_refresh():
+        for bill_id in dict.fromkeys(payload.ids):
+            try:
+                if payload.action == "reaudit":
+                    await reaudit_freight_bill(bill_id, db, user)
+                elif payload.action == "delete":
+                    await delete_freight_bill(bill_id, db, user)
+                else:
+                    decision = ReviewDecisionIn(reviewer_decision=payload.action, reviewer_notes=payload.notes)
+                    await submit_review(bill_id, decision, db, user)
+                items.append({"id": bill_id, "ok": True})
+            except HTTPException as exc:
+                await db.rollback()
+                items.append({"id": bill_id, "ok": False, "error": str(exc.detail)})
+    if payload.action == "delete" and any(item["ok"] for item in items):
+        try:
+            await get_graph_service().build(db, user.tenant_id)
+        except Exception as exc:
+            logger.warning("Graph projection refresh failed: %s", exc)
+    succeeded = sum(item["ok"] for item in items)
+    return {"action": payload.action, "succeeded": succeeded, "failed": len(items) - succeeded, "items": items}

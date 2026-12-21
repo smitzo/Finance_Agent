@@ -68,7 +68,7 @@ flowchart TB
     class EDGE future
 ```
 
-The application authenticates workspace users with tenant-bound bearer sessions, supports OpenID Connect single sign-on, enforces viewer, user, manager and admin roles, and limits CORS to configured origins. The production edge (TLS, rate limiting, an identity provider that enforces MFA) remains a required improvement, and the environment bootstrap identities must be disabled outside local development.
+The application authenticates workspace users with tenant-bound bearer sessions, supports OpenID Connect single sign-on, enforces viewer, user, manager and admin roles, and limits CORS to configured origins. The API applies per-client and per-network rate limits, a request-size cap and daily invoice quotas; TLS and an identity provider that enforces MFA remain deployment responsibilities. The only built-in identity is the public demo login, confined to the shared demo workspace.
 
 ## Availability and consistency choices
 

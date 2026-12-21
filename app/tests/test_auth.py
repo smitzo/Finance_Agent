@@ -47,16 +47,16 @@ def test_demo_identity_is_limited_to_demo_tenant() -> None:
     assert bootstrap_identity("demo", "demo", "acme") is None
 
 
-def test_bootstrap_admin_acts_on_header_tenant() -> None:
-    admin = bootstrap_identity("admin", "admin", "acme")
-    assert admin is not None and admin.tenant_id == "acme" and admin.is_bootstrap
+def test_there_is_no_environment_admin() -> None:
+    assert bootstrap_identity("admin", "admin", "acme") is None
+    assert bootstrap_identity("admin", "admin", "demo") is None
 
 
 def test_bootstrap_can_be_disabled(monkeypatch) -> None:
     from app import auth
 
     monkeypatch.setattr(auth.settings, "bootstrap_auth_enabled", False)
-    assert bootstrap_identity("admin", "admin", "acme") is None
+    assert bootstrap_identity("demo", "demo", "demo") is None
 
 
 @pytest.mark.asyncio
@@ -70,11 +70,20 @@ async def test_basic_auth_rejects_wrong_password_and_missing_credentials() -> No
 
 
 @pytest.mark.asyncio
-async def test_basic_bootstrap_admin_uses_tenant_header() -> None:
+async def test_basic_auth_admin_admin_is_rejected() -> None:
+    with pytest.raises(HTTPException) as exc:
+        await require_current_user(
+            _request({"Authorization": _basic("admin", "admin"), "X-Tenant-ID": "acme"}), db=None
+        )
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_basic_demo_identity_uses_the_demo_workspace() -> None:
     user = await require_current_user(
-        _request({"Authorization": _basic("admin", "admin"), "X-Tenant-ID": "acme"}), db=None
+        _request({"Authorization": _basic("demo", "demo"), "X-Tenant-ID": "demo"}), db=None
     )
-    assert user.tenant_id == "acme" and user.role == "admin"
+    assert user.tenant_id == "demo" and user.is_demo
 
 
 @pytest.mark.asyncio
@@ -112,7 +121,6 @@ def test_demo_sign_in_opens_the_demo_workspace_as_admin(monkeypatch) -> None:
     assert demo is not None and demo.tenant_id == auth.settings.demo_tenant_id
     assert demo.role == "admin" and demo.is_demo
     assert auth.bootstrap_sign_in("demo", "wrong") is None
-    # The bootstrap admin is for scripts (HTTP Basic), not app sign-in.
     assert auth.bootstrap_sign_in("admin", "admin") is None
     assert auth.bootstrap_sign_in("someone@example.com", "demo") is None
 

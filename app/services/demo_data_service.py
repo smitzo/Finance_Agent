@@ -93,6 +93,17 @@ def _bill_amounts(weight: float, rate: float, fsc_percent: float) -> tuple[float
     return base, fsc, gst, total
 
 
+def _demo_dates(index: int) -> tuple[str, str, str]:
+    """Shipment, delivery and bill dates spread over February to November 2025.
+
+    Every demo contract is valid for all of 2025, so the spread changes no
+    audit outcome; it gives the analytics and date filters a real history.
+    """
+    month = 2 + (index * 7) % 10
+    day = 6 + (index * 11) % 20
+    return (f"2025-{month:02d}-{day - 5:02d}", f"2025-{month:02d}-{day - 3:02d}", f"2025-{month:02d}-{day:02d}")
+
+
 def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
     """Build the full demo freight-bill portfolio and reference records."""
     tenant_id = normalize_tenant_id(tenant_id)
@@ -201,6 +212,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
         bol_id = f"DEMO-BOL-{demo_scope}-{idx:03d}"
         bill_id = f"DEMO-FB-{demo_scope}-{idx:03d}"
         fsc_percent = 7 + (idx % 3)
+        shipped, delivered, billed = _demo_dates(idx)
         base, fsc, gst, total = _bill_amounts(weight, rate, fsc_percent)
         carrier_name = next(c["name"] for c in carriers if c["id"] == carrier_id)
 
@@ -226,7 +238,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "carrier_id": carrier_id,
             "contract_id": contract_id,
             "lane": lane,
-            "shipment_date": "2025-06-01",
+            "shipment_date": shipped,
             "status": "delivered",
             "total_weight_kg": weight,
             "notes": "Demo deterministic shipment",
@@ -235,7 +247,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "tenant_id": tenant_id,
             "id": bol_id,
             "shipment_id": shipment_id,
-            "delivery_date": "2025-06-03",
+            "delivery_date": delivered,
             "actual_weight_kg": weight,
             "notes": "Demo deterministic BOL",
         })
@@ -245,7 +257,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "carrier_id": carrier_id,
             "carrier_name": carrier_name,
             "bill_number": f"DEMO/DET/{idx:03d}",
-            "bill_date": "2025-06-05",
+            "bill_date": billed,
             "shipment_reference": shipment_id,
             "lane": lane,
             "billed_weight_kg": weight,
@@ -286,6 +298,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
         bol_id = f"DEMO-BOL-{demo_scope}-{idx:03d}"
         bill_id = f"DEMO-FB-{demo_scope}-{idx:03d}"
         fsc_percent = 8
+        shipped, delivered, billed = _demo_dates(idx)
         standard_rate = _money(premium_rate - 1.35)
         base, fsc, gst, total = _bill_amounts(weight, premium_rate, fsc_percent)
         requires_fuzzy_carrier = offset > DEMO_LLM_COUNT // 2
@@ -331,7 +344,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "carrier_id": carrier_id,
             "contract_id": premium_contract_id,
             "lane": lane,
-            "shipment_date": "2025-07-01",
+            "shipment_date": shipped,
             "status": "delivered",
             "total_weight_kg": weight,
             "notes": (
@@ -344,7 +357,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "tenant_id": tenant_id,
             "id": bol_id,
             "shipment_id": shipment_id,
-            "delivery_date": "2025-07-04",
+            "delivery_date": delivered,
             "actual_weight_kg": weight,
             "notes": "Demo LLM path BOL",
         })
@@ -354,7 +367,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "carrier_id": None if requires_fuzzy_carrier else carrier_id,
             "carrier_name": fuzzy_name,
             "bill_number": f"DEMO/LLM/{offset:03d}",
-            "bill_date": "2025-07-06",
+            "bill_date": billed,
             "shipment_reference": shipment_id,
             "lane": lane,
             "billed_weight_kg": weight,
@@ -718,3 +731,104 @@ async def load_demo_data(db: AsyncSession, tenant_id: str | None = None) -> dict
         "bill_payloads": bill_payloads,
         "bill_scenarios": bill_scenarios,
     }
+
+
+# ── The shared demo workspace ────────────────────────────────────────────────
+
+# People shown on the demo's Team page. Their password hash is unusable, so
+# nobody can sign in as them; visitors use the demo login.
+DEMO_TEAM = [
+    ("priya-nair", "Priya Nair", "manager", "active"),
+    ("rahul-verma", "Rahul Verma", "user", "active"),
+    ("ananya-iyer", "Ananya Iyer", "user", "active"),
+    ("vikram-singh", "Vikram Singh", "viewer", "active"),
+    ("kavya-reddy", "Kavya Reddy", "manager", "inactive"),
+]
+DEMO_TEAM_EMAIL_DOMAIN = "team.demo-freightco.example"
+_UNUSABLE_PASSWORD = "disabled$demo-team-member"
+_DEMO_RESET_LOCK = 0x46524546  # pg advisory lock key: one reset at a time
+
+
+async def _seed_demo_team(db: AsyncSession, tenant_id: str, company_id: str | None) -> int:
+    from app.models.db_models import AppUser
+    from sqlalchemy import func
+
+    emails = [f"{slug}@{DEMO_TEAM_EMAIL_DOMAIN}" for slug, *_ in DEMO_TEAM]
+    taken = set((await db.execute(
+        select(func.lower(AppUser.email)).where(func.lower(AppUser.email).in_(emails))
+    )).scalars())
+    added = 0
+    for (slug, name, role, status), email in zip(DEMO_TEAM, emails):
+        if email in taken:  # someone registered it elsewhere; skip rather than fail the reset
+            continue
+        db.add(AppUser(
+            id=f"DEMO-USER-{tenant_id}-{slug}", tenant_id=tenant_id, company_id=company_id,
+            username=slug, display_name=name, email=email, password_hash=_UNUSABLE_PASSWORD,
+            role=role, status=status,
+        ))
+        added += 1
+    await db.flush()
+    return added
+
+
+async def reset_demo_workspace(db: AsyncSession, tenant_id: str) -> dict | None:
+    """Replace everything in the shared demo workspace with fresh demo data.
+
+    Deletes every row of the workspace, not only demo-prefixed ones, so records
+    a visitor added (or anything that would block the reload) cannot outlive a
+    reset. Returns None when another reset holds the lock.
+    """
+    from sqlalchemy import text
+
+    from app.models.db_models import AppUser, ScoringPolicyVersion, UserSession
+    from app.services.admin_data_service import clear_all_data
+
+    locked = (await db.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": _DEMO_RESET_LOCK})).scalar()
+    if not locked:
+        await db.rollback()
+        return None
+    try:
+        await clear_all_data(db, tenant_id)
+        user_ids = select(AppUser.id).where(AppUser.tenant_id == tenant_id)
+        for statement in (
+            delete(UserSession).where(UserSession.user_id.in_(user_ids)),
+            delete(AppUser).where(AppUser.tenant_id == tenant_id),
+            delete(ScoringPolicyVersion).where(ScoringPolicyVersion.tenant_id == tenant_id),
+            delete(Company).where(Company.tenant_id == tenant_id),
+            delete(PartnerFirm).where(PartnerFirm.tenant_id == tenant_id),
+        ):
+            await db.execute(statement.execution_options(synchronize_session=False))
+        await db.commit()
+        await purge_expired_auth_rows(db)
+        result = await load_demo_data(db, tenant_id)
+        company_id = (await db.execute(
+            select(Company.id).where(Company.tenant_id == tenant_id).limit(1)
+        )).scalar()
+        result["loaded"]["team_members"] = await _seed_demo_team(db, tenant_id, company_id)
+        await db.commit()
+        return result
+    finally:
+        await db.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": _DEMO_RESET_LOCK})
+        await db.commit()
+
+
+async def demo_workspace_is_stale(db: AsyncSession, tenant_id: str, max_age_hours: int) -> bool:
+    """True when the demo has no demo company or was loaded longer ago than allowed."""
+    from datetime import datetime, timedelta
+
+    loaded_at = (await db.execute(
+        select(Company.created_at).where(Company.tenant_id == tenant_id, Company.id.like("DEMO-COMPANY-%")).limit(1)
+    )).scalar()
+    return loaded_at is None or loaded_at < datetime.utcnow() - timedelta(hours=max_age_hours)
+
+
+async def purge_expired_auth_rows(db: AsyncSession) -> None:
+    """Delete expired sessions and SSO handoffs, which nothing else removes."""
+    from datetime import datetime
+
+    from app.models.db_models import AuthHandoff, UserSession
+
+    now = datetime.utcnow()
+    await db.execute(delete(UserSession).where(UserSession.expires_at < now))
+    await db.execute(delete(AuthHandoff).where(AuthHandoff.expires_at < now))
+    await db.commit()

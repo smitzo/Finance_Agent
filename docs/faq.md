@@ -64,7 +64,7 @@ The tenant comes from the caller's identity: a session is bound to the workspace
 
 ### Is the tenant header sufficient authorization?
 
-No, and it is no longer trusted on its own. A session sent with another workspace's `X-Tenant-ID` is refused with `403`. Only the environment bootstrap administrator, meant for local development and seeding, acts on the workspace named in the header; disable it with `BOOTSTRAP_AUTH_ENABLED=false`.
+No, and it is no longer trusted on its own. A session sent with another workspace's `X-Tenant-ID` is refused with `403`. The only header-based identity is the public demo login, and it is accepted only for the shared demo workspace; disable it with `BOOTSTRAP_AUTH_ENABLED=false`.
 
 ### Why are rate cards and evidence JSON?
 

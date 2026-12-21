@@ -362,11 +362,14 @@ async def reset_for_reaudit(
     return fb
 
 
-async def get_audit_entries(db: AsyncSession, bill_id: str, tenant_id: str | None = None) -> list[AuditLog]:
+async def get_audit_entries(
+    db: AsyncSession, bill_id: str, tenant_id: str | None = None, limit: int | None = None,
+) -> list[AuditLog]:
     tenant_id = normalize_tenant_id(tenant_id)
     result = await db.execute(
         select(AuditLog)
         .where(AuditLog.tenant_id == tenant_id, AuditLog.freight_bill_id == bill_id)
         .order_by(AuditLog.created_at.asc())
+        .limit(limit)
     )
     return result.scalars().all()

@@ -175,7 +175,7 @@ async def verify_id_token(id_token: str, nonce: str) -> VerifiedIdentity:
         )
     except jwt.PyJWTError as exc:
         raise OidcError("invalid_token", str(exc)) from exc
-    if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
+    if not secrets.compare_digest(str(claims.get("nonce", "")).encode("utf-8"), nonce.encode("utf-8")):
         raise OidcError("invalid_token", "nonce mismatch")
     email = claims.get("email")
     verified = claims.get("email_verified")

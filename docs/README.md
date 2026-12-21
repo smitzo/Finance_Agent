@@ -8,7 +8,7 @@ This directory explains the product from business behavior down to runtime imple
 
 1. [Project overview](project-overview.md)
 2. [Functional and technical flows](flows.md)
-3. [Frontend-only product demonstration](frontend-only-demo.md)
+3. [Landing-page interactive demo](frontend-only-demo.md)
 4. [Demo scenario catalogue](demo-scenarios.md)
 5. [Frequently asked questions](faq.md)
 

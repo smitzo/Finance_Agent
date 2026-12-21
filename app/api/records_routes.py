@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import parse_bill_date
-from app.auth import AuthenticatedUser, current_tenant, require_admin, require_manager, require_user
+from app.auth import AuthenticatedUser, current_tenant, require_manager, require_user, require_workspace_owner
 from app.config import get_settings
 from app.db.session import get_db
 from app.models.db_models import (
@@ -35,7 +35,7 @@ from app.models.db_models import (
     Shipment,
 )
 from app.services.bill_views import bill_summary
-from app.services.graph_service import get_graph_service
+from app.services.graph_service import deferred_graph_refresh, get_graph_service, graph_refresh_deferred
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Records"])
@@ -85,6 +85,8 @@ def _new_id(prefix: str) -> str:
 
 
 async def refresh_graph(db: AsyncSession, tenant_id: str) -> None:
+    if graph_refresh_deferred():
+        return
     try:
         await get_graph_service().build(db, tenant_id)
     except Exception as exc:  # projection only; PostgreSQL already holds the change
@@ -94,6 +96,25 @@ async def refresh_graph(db: AsyncSession, tenant_id: str) -> None:
 def _conflict(what: str, dependants: dict[str, int]) -> HTTPException:
     parts = [f"{count} {name}" for name, count in dependants.items() if count]
     return HTTPException(status_code=409, detail=f"{what} is still used by {', '.join(parts)}; remove or reassign them first")
+
+
+def _date_param(value: str | None, name: str) -> str | None:
+    if not value:
+        return None
+    parsed = parse_bill_date(value)
+    if parsed is None:
+        raise HTTPException(status_code=422, detail=f"{name} must be a date (YYYY-MM-DD)")
+    return parsed.isoformat()
+
+
+def _date_range(column, date_from: str | None, date_to: str | None) -> list:
+    """Conditions for an ISO date string column inside [date_from, date_to]."""
+    conditions = []
+    if start := _date_param(date_from, "date_from"):
+        conditions.append(column >= start)
+    if end := _date_param(date_to, "date_to"):
+        conditions.append(column <= end)
+    return conditions
 
 
 async def _count(db: AsyncSession, model, *conditions) -> int:
@@ -164,8 +185,10 @@ async def _tenant_carrier(db: AsyncSession, tenant_id: str, carrier_id: str) -> 
 
 @router.get("/carriers")
 async def list_carriers(
-    q: str | None = None,
+    q: str | None = Query(None, max_length=100),
     status: str | None = None,
+    date_from: str | None = Query(None, description="Onboarded on or after"),
+    date_to: str | None = Query(None, description="Onboarded on or before"),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -177,6 +200,7 @@ async def list_carriers(
         conditions.append(or_(Carrier.name.ilike(like), Carrier.carrier_code.ilike(like), Carrier.id.ilike(like)))
     if status:
         conditions.append(Carrier.status == status)
+    conditions += _date_range(Carrier.onboarded_on, date_from, date_to)
     total = await _count(db, Carrier, *conditions)
 
     contracts = (
@@ -384,7 +408,9 @@ async def _contract_out(db: AsyncSession, cc: CarrierContract) -> dict:
 async def list_contracts(
     carrier_id: str | None = None,
     status: str | None = None,
-    q: str | None = None,
+    q: str | None = Query(None, max_length=100),
+    date_from: str | None = Query(None, description="In force on or after (expiry on or after this date)"),
+    date_to: str | None = Query(None, description="In force on or before (effective on or before this date)"),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -395,6 +421,11 @@ async def list_contracts(
         conditions.append(CarrierContract.carrier_id == carrier_id)
     if status:
         conditions.append(CarrierContract.status == status)
+    # Contracts in force at any time within the range.
+    if start := _date_param(date_from, "date_from"):
+        conditions.append(CarrierContract.expiry_date >= start)
+    if end := _date_param(date_to, "date_to"):
+        conditions.append(CarrierContract.effective_date <= end)
     if q:
         like = f"%{q.strip()}%"
         conditions.append(or_(
@@ -614,7 +645,9 @@ async def _shipment_detail(db: AsyncSession, tenant_id: str, shipment_id: str) -
 async def list_shipments(
     carrier_id: str | None = None,
     status: str | None = None,
-    q: str | None = None,
+    q: str | None = Query(None, max_length=100),
+    date_from: str | None = Query(None, description="Shipped on or after"),
+    date_to: str | None = Query(None, description="Shipped on or before"),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -630,6 +663,7 @@ async def list_shipments(
         like = f"%{q.strip()}%"
         conditions.append(or_(Shipment.id.ilike(like), Shipment.lane.ilike(like), Carrier.name.ilike(like),
                               Shipment.contract_id.ilike(like)))
+    conditions += _date_range(Shipment.shipment_date, date_from, date_to)
     if conditions:
         query = query.where(and_(*conditions))
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
@@ -853,7 +887,7 @@ async def get_company(
 async def upsert_company(
     payload: CompanyIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     tenant_id = user.tenant_id
     company = await _company(db, tenant_id)
@@ -879,11 +913,14 @@ async def upsert_company(
 
 @router.get("/partner-firms")
 async def list_partner_firms(
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> list[dict]:
     rows = (await db.execute(
-        select(PartnerFirm).where(PartnerFirm.tenant_id == tenant_id).order_by(PartnerFirm.created_at.asc())
+        select(PartnerFirm).where(PartnerFirm.tenant_id == tenant_id)
+        .order_by(PartnerFirm.created_at.asc(), PartnerFirm.id.asc()).limit(limit).offset(offset)
     )).scalars().all()
     return [partner_row(p) for p in rows]
 
@@ -892,7 +929,7 @@ async def list_partner_firms(
 async def upsert_partner_firm(
     payload: PartnerFirmIn,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     """Create a partner firm, or update the one with the same name."""
     tenant_id = user.tenant_id
@@ -914,7 +951,7 @@ async def update_partner_firm(
     firm_id: str,
     payload: PartnerFirmPatch,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     partner = await _tenant_partner(db, user.tenant_id, firm_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
@@ -932,7 +969,7 @@ async def update_partner_firm(
 async def delete_partner_firm(
     firm_id: str,
     db: AsyncSession = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_admin),
+    user: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> Response:
     partner = await _tenant_partner(db, user.tenant_id, firm_id)
     in_use = await _count(db, Company, Company.tenant_id == user.tenant_id, Company.ca_partner_firm_id == firm_id)
@@ -941,3 +978,72 @@ async def delete_partner_firm(
     await db.delete(partner)
     await db.commit()
     return Response(status_code=204)
+
+
+# ── Bulk actions ─────────────────────────────────────────────────────────────
+
+class BulkRecordsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str] = Field(min_length=1, max_length=200)
+    action: Literal["delete", "set_status"]
+    status: str | None = Field(default=None, max_length=30)
+
+
+async def _bulk_records(payload: BulkRecordsIn, db: AsyncSession, user: AuthenticatedUser, *, model,
+                        statuses: tuple[str, ...], status_role: str, delete_one) -> dict:
+    """Delete or change the status of many records with the single-record rules, then refresh the graph once."""
+    if payload.action == "set_status":
+        if payload.status not in statuses:
+            raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(statuses)}")
+        minimum = status_role
+    else:
+        minimum = "manager"
+    if not user.has_role(minimum):
+        raise HTTPException(status_code=403, detail=f"{minimum.capitalize()} role required")
+    tenant_id = user.tenant_id
+    items = []
+    with deferred_graph_refresh():
+        for record_id in dict.fromkeys(payload.ids):
+            try:
+                if payload.action == "delete":
+                    await delete_one(record_id, db, user)
+                else:
+                    record = (await db.execute(
+                        select(model).where(model.tenant_id == tenant_id, model.id == record_id)
+                    )).scalars().first()
+                    if record is None:
+                        raise HTTPException(status_code=404, detail=f"{record_id} not found")
+                    record.status = payload.status
+                    await db.commit()
+                items.append({"id": record_id, "ok": True})
+            except HTTPException as exc:
+                await db.rollback()
+                items.append({"id": record_id, "ok": False, "error": str(exc.detail)})
+    if any(item["ok"] for item in items):
+        await refresh_graph(db, tenant_id)
+    succeeded = sum(item["ok"] for item in items)
+    return {"action": payload.action, "succeeded": succeeded, "failed": len(items) - succeeded, "items": items}
+
+
+@router.post("/carriers/bulk", tags=["Bulk actions"])
+async def bulk_carriers(payload: BulkRecordsIn, db: AsyncSession = Depends(get_db),
+                        user: AuthenticatedUser = Depends(require_user)) -> dict:
+    return await _bulk_records(payload, db, user, model=Carrier, statuses=("active", "inactive"),
+                               status_role="manager", delete_one=delete_carrier)
+
+
+@router.post("/contracts/bulk", tags=["Bulk actions"])
+async def bulk_contracts(payload: BulkRecordsIn, db: AsyncSession = Depends(get_db),
+                         user: AuthenticatedUser = Depends(require_user)) -> dict:
+    return await _bulk_records(payload, db, user, model=CarrierContract,
+                               statuses=("active", "inactive", "expired", "suspended", "draft"),
+                               status_role="manager", delete_one=delete_contract)
+
+
+@router.post("/shipments/bulk", tags=["Bulk actions"])
+async def bulk_shipments(payload: BulkRecordsIn, db: AsyncSession = Depends(get_db),
+                         user: AuthenticatedUser = Depends(require_user)) -> dict:
+    return await _bulk_records(payload, db, user, model=Shipment,
+                               statuses=("booked", "in_transit", "partially_delivered", "delivered", "cancelled"),
+                               status_role="user", delete_one=delete_shipment)
