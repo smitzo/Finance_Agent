@@ -27,6 +27,10 @@ class Settings(BaseSettings):
 
     # Database — async driver required
     database_url: str = DEFAULT_DATABASE_URL
+    # Per-process SQLAlchemy pool. Lower both on small hosted databases: every
+    # API and worker process opens its own pool (plus the checkpoint pool).
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
 
     # Durable worker and checkpoint infrastructure
     celery_broker_url: str = "redis://localhost:6379/0"

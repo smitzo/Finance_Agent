@@ -143,3 +143,7 @@ One provider keeps the bounded model paths (fuzzy carrier names, overlapping con
 ## Identifiers are scoped per workspace
 
 Carrier, contract, shipment, BOL and freight-bill identifiers come from customers' ERPs and TMSs, so two workspaces will legitimately use the same values. They are keyed by `(tenant_id, id)` and the foreign keys include the tenant, which also makes a cross-workspace reference impossible at the database level rather than only in application code. Globally unique keys were simpler but leaked existence (a `409` revealed that another workspace used an ID) and forced customers to rename their records.
+
+## One container for the free hosted tier
+
+The free hosted deployment (Render) runs the API and a single-process Celery worker in one container, because the platform offers no free background worker. The cost is shared CPU and memory and a worker that sleeps with the API. The container still fails as a unit: if either process exits, the start script stops the other and exits, so the platform restarts it instead of accepting bills that nothing processes. Migrations and checkpoint setup run in the same interpreter as the API before it listens. On a 0.1 CPU instance this roughly halves a cold start, because SQLAlchemy, the models and LangGraph are imported once, and the worker starts only after the API answers. Paid deployments should run the worker as its own service, as Compose does. The queue (free Key Value) is memory-only, which makes the missing transactional outbox more visible: bills queued when it restarts stay `pending`.

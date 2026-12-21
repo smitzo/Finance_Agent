@@ -12,6 +12,9 @@ RUN pip install --no-cache-dir --no-deps -r /app/requirements.lock && pip check
 RUN addgroup --system app && adduser --system --ingroup app app \
     && chown app:app /app
 COPY --chown=app:app . /app
+# Precompile bytecode: the app cannot write .pyc at runtime, and recompiling on
+# every start is slow on small CPU allocations.
+RUN python -m compileall -q /app
 
 USER app
 

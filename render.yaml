@@ -1,0 +1,83 @@
+# Render Blueprint: the FreightFlow API and its Celery worker in one free web
+# service, plus a free Key Value (Redis) queue. PostgreSQL is external (Neon):
+# paste its direct connection string as DATABASE_URL when creating the
+# Blueprint. The Vercel frontend reaches this service through the /api rewrite
+# in vercel.json. See "Deploy: Vercel, Render and Neon" in readme.md.
+services:
+  - type: web
+    name: freightflow-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Free instances have no pre-deploy command: the script migrates, then
+    # runs the worker and the API together.
+    dockerCommand: ./scripts/render_start.sh
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - app/**
+        - migrations/**
+        - scripts/**
+        - alembic.ini
+        - main.py
+        - seed_data.json
+        - requirements.lock
+        - Dockerfile
+        - render.yaml
+    envVars:
+      # Neon direct (non-pooled) connection string, e.g.
+      # postgresql://user:pass@ep-....aws.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # Free Postgres plans allow few connections: keep both pools small.
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "2"
+      - key: CHECKPOINT_POOL_SIZE
+        value: "2"
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: freightflow-queue
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: freightflow-queue
+          property: connectionString
+      # No Neo4j host: the in-memory projection is rebuilt from PostgreSQL.
+      # To use Neo4j AuraDB instead, set GRAPH_BACKEND=neo4j and NEO4J_*.
+      - key: GRAPH_BACKEND
+        value: memory
+      # The script-only bootstrap admin acts on any workspace over HTTP Basic:
+      # never leave it at admin/admin on a public URL.
+      - key: ADMIN_PASSWORD
+        generateValue: true
+      # demo/demo opens the demo workspace. Set BOOTSTRAP_AUTH_ENABLED=false
+      # to turn off both bootstrap identities.
+      - key: BOOTSTRAP_AUTH_ENABLED
+        value: "true"
+      # The Vercel app origin, e.g. https://freightflow.vercel.app (SSO returns here).
+      - key: FRONTEND_URL
+        sync: false
+      # Browsers reach the API through the Vercel rewrite (same origin), so no
+      # cross-origin access is needed.
+      - key: CORS_ALLOWED_ORIGINS
+        value: ""
+      # Optional: fuzzy carrier names, contract overlaps and explanations.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: LOG_LEVEL
+        value: INFO
+
+  - type: keyvalue
+    name: freightflow-queue
+    plan: free
+    region: singapore
+    # A queue must never drop jobs to free memory.
+    maxmemoryPolicy: noeviction
+    # Reachable only from services in this Render workspace.
+    ipAllowList: []

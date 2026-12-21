@@ -8,6 +8,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config import get_settings
+from app.db.url import async_database_url
 from app.models.db_models import Base
 
 config = context.config
@@ -15,7 +16,10 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 settings = get_settings()
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# Hosts hand out postgresql:// URLs with libpq parameters; the async engine
+# below needs the asyncpg form. "%" is escaped for ConfigParser interpolation.
+database_url = async_database_url(settings.database_url)
+config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 LANGGRAPH_CHECKPOINT_TABLES = {
     "checkpoint_migrations",
@@ -32,7 +36,7 @@ def include_name(name: str | None, type_: str, _parent_names: dict) -> bool:
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.database_url,
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},

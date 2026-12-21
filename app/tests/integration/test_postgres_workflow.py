@@ -119,3 +119,24 @@ async def test_async_postgres_saver_persists_graph_state() -> None:
         assert await graph.ainvoke({"value": 1}, config=config) == {"value": 2}
         snapshot = await graph.aget_state(config)
         assert snapshot.values["value"] == 2
+
+
+@pytest.mark.asyncio
+async def test_demo_data_loads_into_a_fresh_workspace(db_session) -> None:
+    """Audit rows must be inserted after the bills their composite FK references."""
+    from app.services.demo_data_service import clear_demo_data, load_demo_data
+
+    session, tenant_id = db_session
+    try:
+        result = await load_demo_data(session, tenant_id)
+        bills = (await session.execute(
+            select(FreightBill.id).where(FreightBill.tenant_id == tenant_id)
+        )).scalars().all()
+        audits = (await session.execute(
+            select(AuditLog.id).where(AuditLog.tenant_id == tenant_id, AuditLog.event == "demo_bill_loaded")
+        )).scalars().all()
+        assert result["loaded"]["freight_bills"] == len(bills) == len(audits) == 120
+    finally:
+        await session.rollback()
+        await clear_demo_data(session, tenant_id)
+        await session.commit()

@@ -658,6 +658,7 @@ async def load_demo_data(db: AsyncSession, tenant_id: str | None = None) -> dict
 
     bill_payloads = []
     bill_scenarios = []
+    audit_logs = []
     scenario_counts: Counter[str] = Counter()
     for source_row in data["freight_bills"]:
         row = dict(source_row)
@@ -682,7 +683,7 @@ async def load_demo_data(db: AsyncSession, tenant_id: str | None = None) -> dict
                 "expected_behavior": demo_expectation,
             },
         ))
-        db.add(AuditLog(
+        audit_logs.append(AuditLog(
             tenant_id=tenant_id,
             freight_bill_id=row["id"],
             event="demo_bill_loaded",
@@ -694,6 +695,10 @@ async def load_demo_data(db: AsyncSession, tenant_id: str | None = None) -> dict
             },
         ))
 
+    # Audit rows reference their bill through a composite foreign key that the
+    # unit of work does not order by, so the bills must be inserted first.
+    await db.flush()
+    db.add_all(audit_logs)
     await db.commit()
     return {
         "removed": removed,

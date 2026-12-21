@@ -234,7 +234,8 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 
 | Variable | Default or example | Purpose |
 |---|---|---|
-| `DATABASE_URL` | local PostgreSQL DSN fallback | Application and checkpoint database |
+| `DATABASE_URL` | local PostgreSQL DSN fallback | Application and checkpoint database; any `postgres://`, `postgresql://` or `postgresql+asyncpg://` URL, including `sslmode`/`channel_binding` parameters |
+| `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | Per-process SQLAlchemy pool; lower both on small hosted databases |
 | `CELERY_BROKER_URL` | `redis://localhost:6379/0` | Celery broker |
 | `CELERY_RESULT_BACKEND` | `redis://localhost:6379/1` | Short-lived task results |
 | `CELERY_CONCURRENCY` | `4` in Compose command | Worker child count |
@@ -261,6 +262,17 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `VITE_SHOW_DEV_ACCOUNTS` | `true` in Compose, otherwise `false` | Frontend build flag showing the demo-login hint |
 
 See `.env.example` for logging, circuit-breaker, graph-pool, and other settings.
+
+## Deploy: Vercel, Render and Neon
+
+The hosted setup keeps the static frontend on Vercel, runs the API and one Celery worker together in a free Render web service, queues on a free Render Key Value, and stores data in a free Neon PostgreSQL database. The browser keeps calling same-origin `/api`: `vercel.json` rewrites it to the Render service, so no CORS configuration is needed and preview deployments work too.
+
+1. **Neon:** create a project (region close to Render's, e.g. AWS Singapore) and copy the **direct** connection string (not the `-pooler` host), e.g. `postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`.
+2. **Render:** *New → Blueprint*, select this repository; `render.yaml` creates `freightflow-api` and `freightflow-queue`. Enter `DATABASE_URL` (step 1), `FRONTEND_URL` (your Vercel origin) and optionally `OPENAI_API_KEY`. Each start runs `alembic upgrade head` and the checkpoint setup before serving (`scripts/render_start.sh`), and `ADMIN_PASSWORD` is generated.
+3. **Check:** `curl https://freightflow-api.onrender.com/health/db`. If Render assigned a different hostname, put it in the `vercel.json` rewrite destination.
+4. **Vercel:** leave `VITE_API_BASE` unset (it defaults to `/api`); set `VITE_SHOW_DEV_ACCOUNTS=true` to show the `demo` / `demo` hint. Push to redeploy, then sign in with `demo` / `demo`.
+
+Free-tier limits: the Render service sleeps after 15 idle minutes, and the next request waits while it starts: about 75 seconds in a local 0.1 CPU simulation (Vercel waits up to 120 seconds for the proxied response). The worker starts after the API, so bills sent right after a wake wait a little longer, and with 0.1 CPU the demo portfolio takes a few minutes to audit. Free Key Value keeps the queue only in memory: bills queued when it restarts stay `pending`. The graph backend is the in-memory projection; set `GRAPH_BACKEND=neo4j` and `NEO4J_*` to use Neo4j AuraDB. For an always-on deployment, move to paid instances and run the worker as a separate background worker with the Compose `worker` command.
 
 ## Migrations and durable state
 
