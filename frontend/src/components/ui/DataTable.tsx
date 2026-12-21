@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button } from "./Button";
-import { EmptyState, ErrorState, Skeleton } from "./States";
+import { EmptyState, ErrorState, Notice, Skeleton } from "./States";
 
 export type Column<T> = {
   key: string;
@@ -22,6 +22,14 @@ type Pagination = {
   onChange: (offset: number) => void;
 };
 
+/** Checkbox selection for bulk actions; ids persist across pages until cleared. */
+export type Selection<T> = {
+  selected: ReadonlySet<string>;
+  onChange: (next: Set<string>) => void;
+  /** Rows that cannot take any bulk action are shown without a checkbox. */
+  isSelectable?: (row: T) => boolean;
+};
+
 type DataTableProps<T> = {
   columns: Column<T>[];
   rows: T[];
@@ -38,6 +46,7 @@ type DataTableProps<T> = {
   selectedId?: string | null;
   minWidth?: number;
   dense?: boolean;
+  selection?: Selection<T>;
 };
 
 const alignClass = { left: "text-left", right: "text-right", center: "text-center" };
@@ -58,6 +67,7 @@ export function DataTable<T>({
   selectedId,
   minWidth = 760,
   dense = false,
+  selection,
 }: DataTableProps<T>) {
   const showSkeleton = loading && rows.length === 0;
   const cellPad = dense ? "px-4 py-2.5" : "px-4 py-3.5";
@@ -72,13 +82,55 @@ export function DataTable<T>({
   if (error && rows.length === 0) return <ErrorState message={error} onRetry={onRetry} />;
 
   const clickable = Boolean(onRowClick || rowHref);
+  const selectableIds = selection ? rows.filter((row) => selection.isSelectable?.(row) ?? true).map(getRowId) : [];
+  const selectedOnPage = selection ? selectableIds.filter((id) => selection.selected.has(id)).length : 0;
+  const allOnPage = selectableIds.length > 0 && selectedOnPage === selectableIds.length;
+
+  function togglePage() {
+    if (!selection) return;
+    const next = new Set(selection.selected);
+    for (const id of selectableIds) {
+      if (allOnPage) next.delete(id);
+      else next.add(id);
+    }
+    selection.onChange(next);
+  }
+
+  function toggleRow(id: string) {
+    if (!selection) return;
+    const next = new Set(selection.selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    selection.onChange(next);
+  }
 
   return (
     <div>
+      {error ? (
+        // A failed refresh keeps the last rows visible, but says they may be out of date.
+        <Notice
+          tone="error"
+          className="m-3"
+          action={onRetry ? <Button size="sm" variant="secondary" icon={<RefreshCw className="h-3.5 w-3.5" />} onClick={onRetry}>Try again</Button> : undefined}
+        >
+          Could not refresh: {error} The rows below may be out of date.
+        </Notice>
+      ) : null}
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm" style={{ minWidth }}>
           <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500 dark:border-white/10 dark:bg-white/[0.02] dark:text-zinc-400">
             <tr>
+              {selection ? (
+                <th scope="col" className="w-10 py-2 pl-4 pr-0">
+                  <Checkbox
+                    label={allOnPage ? "Deselect all on this page" : "Select all on this page"}
+                    checked={allOnPage}
+                    indeterminate={selectedOnPage > 0 && !allOnPage}
+                    disabled={!selectableIds.length}
+                    onChange={togglePage}
+                  />
+                </th>
+              ) : null}
               {columns.map((column) => {
                 const active = column.sortKey && (sort === column.sortKey || sort === `-${column.sortKey}`);
                 const descending = sort === `-${column.sortKey}`;
@@ -106,6 +158,7 @@ export function DataTable<T>({
             {showSkeleton
               ? Array.from({ length: 6 }, (_, index) => (
                   <tr key={`skeleton-${index}`} className="border-t border-slate-100 dark:border-white/5">
+                    {selection ? <td className="w-10 pl-4" /> : null}
                     {columns.map((column) => (
                       <td key={column.key} className={`${cellPad} ${column.hideOnMobile ? "hidden md:table-cell" : ""}`}>
                         <Skeleton className="h-4 w-full max-w-[140px]" />
@@ -115,7 +168,9 @@ export function DataTable<T>({
                 ))
               : rows.map((row) => {
                   const id = getRowId(row);
-                  const selected = selectedId === id;
+                  const checked = Boolean(selection?.selected.has(id));
+                  const selected = selectedId === id || checked;
+                  const canSelect = selection ? selection.isSelectable?.(row) ?? true : false;
                   return (
                     <tr
                       key={id}
@@ -134,6 +189,11 @@ export function DataTable<T>({
                       tabIndex={clickable ? 0 : undefined}
                       className={`border-t border-slate-100 transition dark:border-white/5 ${clickable ? "cursor-pointer hover:bg-emerald-50/50 focus-visible:bg-emerald-50/60 focus-visible:outline-none dark:hover:bg-white/[0.035] dark:focus-visible:bg-white/[0.05]" : ""} ${selected ? "bg-emerald-50/70 dark:bg-white/[0.05]" : ""}`}
                     >
+                      {selection ? (
+                        <td className="w-10 py-2 pl-4 pr-0 align-middle" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                          {canSelect ? <Checkbox label={`Select ${id}`} checked={checked} onChange={() => toggleRow(id)} /> : null}
+                        </td>
+                      ) : null}
                       {columns.map((column) => (
                         <td key={column.key} className={`${cellPad} align-middle ${alignClass[column.align ?? "left"]} ${column.hideOnMobile ? "hidden md:table-cell" : ""} ${column.className ?? ""}`}>
                           {column.render(row)}
@@ -151,7 +211,7 @@ export function DataTable<T>({
   );
 }
 
-function PaginationBar({ total, limit, offset, onChange, count }: Pagination & { count: number }) {
+export function PaginationBar({ total, limit, offset, onChange, count }: Pagination & { count: number }) {
   const start = total === 0 ? 0 : offset + 1;
   const end = offset + count;
   return (
@@ -164,5 +224,21 @@ function PaginationBar({ total, limit, offset, onChange, count }: Pagination & {
         <Button size="sm" variant="secondary" disabled={end >= total} onClick={() => onChange(offset + limit)}>Next <ChevronRight className="h-3.5 w-3.5" /></Button>
       </div>
     </div>
+  );
+}
+
+function Checkbox({ label, checked, indeterminate = false, disabled = false, onChange }: { label: string; checked: boolean; indeterminate?: boolean; disabled?: boolean; onChange: () => void }) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      disabled={disabled}
+      ref={(element) => {
+        if (element) element.indeterminate = indeterminate;
+      }}
+      onChange={onChange}
+      className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-emerald-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/20 dark:accent-emerald-400"
+    />
   );
 }

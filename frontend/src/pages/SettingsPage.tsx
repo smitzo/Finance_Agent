@@ -7,12 +7,12 @@ import { DescriptionList } from "../components/ui/DescriptionList";
 import { Input, Select } from "../components/ui/Input";
 import { ConfirmDialog, Modal } from "../components/ui/Overlay";
 import { PageHeader } from "../components/ui/PageHeader";
-import { ErrorState, LoadingBlock } from "../components/ui/States";
+import { ErrorState, LoadingBlock, Notice } from "../components/ui/States";
 import { Tabs } from "../components/ui/Tabs";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
-import { roleLabels } from "../lib/permissions";
+import { DEMO_READ_ONLY_NOTE, roleLabels } from "../lib/permissions";
 import { formatDateTime } from "../lib/format";
 import { replaceParams } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
@@ -76,6 +76,8 @@ function ProfileTab() {
 }
 
 function SignInTab() {
+  const { canChange } = useAuth();
+  const editable = canChange("settings:manage");
   const { showToast } = useToast();
   const state = useAsync(async () => ({ sso: await api.ssoConfig(), company: await api.company() }), []);
   const [busy, setBusy] = useState(false);
@@ -124,15 +126,17 @@ function SignInTab() {
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4 dark:border-white/10">
             <div className="flex items-start gap-3">
-              <ShieldCheck className="mt-0.5 h-5 w-5 text-emerald-700 dark:text-[#d8ff5f]" />
+              <ShieldCheck className="mt-0.5 h-5 w-5 text-emerald-700 dark:text-accent" />
               <div>
                 <p className="font-semibold">Require single sign-on</p>
                 <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">Members must use {sso.provider_name}; their passwords stop working. Workspace admins keep password sign-in as a fallback. Emails at the provider must match FreightFlow accounts.</p>
               </div>
             </div>
-            <Button variant={required ? "secondary" : "primary"} loading={busy} onClick={() => void setRequired(!required)}>
-              {required ? "Allow passwords again" : "Require SSO"}
-            </Button>
+            {editable ? (
+              <Button variant={required ? "secondary" : "primary"} loading={busy} onClick={() => void setRequired(!required)}>
+                {required ? "Allow passwords again" : "Require SSO"}
+              </Button>
+            ) : <p className="text-xs text-slate-500">{DEMO_READ_ONLY_NOTE}</p>}
           </div>
         )}
       </CardBody>
@@ -141,13 +145,13 @@ function SignInTab() {
 }
 
 function CompanyTab() {
-  const { can } = useAuth();
+  const { canChange, isDemo } = useAuth();
   const { showToast } = useToast();
   const state = useAsync(async () => ({ company: await api.company(), partners: await api.partners() }), []);
   const [form, setForm] = useState<CompanyInput>({ legal_name: "", display_name: "", gstin: "", country: "IN", timezone: "Asia/Kolkata", billing_email: "", ca_partner_firm_id: null });
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const editable = can("settings:manage");
+  const editable = canChange("settings:manage");
 
   useEffect(() => {
     const company = state.data?.company;
@@ -202,7 +206,7 @@ function CompanyTab() {
             {state.data.partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.name}</option>)}
           </Select>
         </fieldset>
-        {editable ? <div className="mt-6 flex justify-end"><Button onClick={save} loading={busy}>{state.data.company ? "Save changes" : "Create company profile"}</Button></div> : <p className="mt-4 text-xs text-slate-500">Only admins can change company settings.</p>}
+        {editable ? <div className="mt-6 flex justify-end"><Button onClick={save} loading={busy}>{state.data.company ? "Save changes" : "Create company profile"}</Button></div> : <p className="mt-4 text-xs text-slate-500">{isDemo ? DEMO_READ_ONLY_NOTE : "Only admins can change company settings."}</p>}
       </CardBody>
     </Card>
   );
@@ -211,7 +215,7 @@ function CompanyTab() {
 const emptyPartner = (): PartnerInput => ({ name: "", registration_number: "", gstin: "", contact_name: "", contact_email: "", contact_phone: "" });
 
 function PartnersTab() {
-  const { can } = useAuth();
+  const { canChange, isDemo } = useAuth();
   const { showToast } = useToast();
   const partners = useAsync(() => api.partners(), []);
   const [editing, setEditing] = useState<PartnerFirm | "new" | null>(null);
@@ -219,7 +223,7 @@ function PartnersTab() {
   const [form, setForm] = useState<PartnerInput>(emptyPartner);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
-  const editable = can("settings:manage");
+  const editable = canChange("settings:manage");
 
   useEffect(() => {
     setTouched(false);
@@ -270,6 +274,7 @@ function PartnersTab() {
   return (
     <Card className="overflow-hidden">
       <CardHeader title="Chartered-accountant partners" description="Firms that advise on disputes and GST. Link one to your company profile." actions={editable ? <Button size="sm" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setEditing("new")}>Add partner</Button> : null} />
+      {isDemo ? <CardBody className="pb-0"><Notice>{DEMO_READ_ONLY_NOTE}</Notice></CardBody> : null}
       {partners.loading && !partners.data ? <CardBody><LoadingBlock rows={3} /></CardBody> : null}
       {partners.error ? <ErrorState message={partners.error} onRetry={partners.reload} /> : null}
       {partners.data && !partners.data.length ? <CardBody><p className="text-sm text-slate-500">No partner firms yet.</p></CardBody> : null}
@@ -319,6 +324,7 @@ function PartnersTab() {
 }
 
 function DataTab() {
+  const { isDemo } = useAuth();
   const { showToast } = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"demo" | "all" | null>(null);
@@ -365,7 +371,7 @@ function DataTab() {
             <p className="text-sm font-semibold">Delete all workspace data</p>
             <p className="mt-0.5 text-xs leading-5 text-slate-500 dark:text-zinc-400">Permanently removes every invoice, shipment, BOL, contract, carrier and audit record in this workspace. Users and the company profile are kept.</p>
           </div>
-          <Button variant="danger" onClick={() => setConfirm("all")}>Delete all data</Button>
+          {isDemo ? <p className="text-xs text-slate-500">Not available in the shared demo workspace.</p> : <Button variant="danger" onClick={() => setConfirm("all")}>Delete all data</Button>}
         </CardBody>
       </Card>
       <ConfirmDialog

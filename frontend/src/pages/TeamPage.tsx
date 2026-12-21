@@ -7,32 +7,38 @@ import { DataTable, type Column } from "../components/ui/DataTable";
 import { Input, Select } from "../components/ui/Input";
 import { ConfirmDialog, Drawer } from "../components/ui/Overlay";
 import { PageHeader } from "../components/ui/PageHeader";
-import { EmptyState } from "../components/ui/States";
+import { EmptyState, Notice } from "../components/ui/States";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
-import { ROLES, roleDescriptions, roleLabels } from "../lib/permissions";
+import { DEMO_READ_ONLY_NOTE, ROLES, roleDescriptions, roleLabels } from "../lib/permissions";
 import { useAsync } from "../lib/useAsync";
 import type { Role, User } from "../types";
 
 const roleTone = (role: Role) => (role === "admin" ? "accent" : role === "manager" ? "info" : "neutral");
 
 export function TeamPage() {
-  const { session } = useAuth();
+  const { session, canChange } = useAuth();
+  const editable = canChange("team:manage");
   const { showToast } = useToast();
   const users = useAsync(() => api.users(), []);
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
+  const [deactivating, setDeactivating] = useState<User | null>(null);
   const [busy, setBusy] = useState(false);
   const me = session?.user.id;
 
   async function toggleActive(user: User) {
+    setBusy(true);
     try {
       await api.updateUser(user.id, { status: user.status === "active" ? "inactive" : "active" });
       showToast(user.status === "active" ? `${user.display_name} deactivated and signed out.` : `${user.display_name} reactivated.`, "success");
       void users.reload();
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Could not update the user.", "error");
+    } finally {
+      setBusy(false);
+      setDeactivating(null);
     }
   }
 
@@ -57,7 +63,7 @@ export function TeamPage() {
       header: "Member",
       render: (row) => (
         <div className="flex items-center gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#173b33] text-xs font-bold text-[#d8ff5f]">{(row.display_name || row.username).slice(0, 2).toUpperCase()}</span>
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-forest-800 text-xs font-bold text-accent">{(row.display_name || row.username).slice(0, 2).toUpperCase()}</span>
           <div className="min-w-0">
             <p className="truncate font-semibold">{row.display_name}{row.id === me ? <span className="ml-2 text-xs font-normal text-slate-500">(you)</span> : null}</p>
             <p className="truncate text-xs text-slate-500 dark:text-zinc-400">{row.email}</p>
@@ -72,10 +78,10 @@ export function TeamPage() {
       header: "",
       align: "right",
       render: (row) =>
-        row.id === me ? null : (
+        row.id === me || !editable ? null : (
           <div className="flex justify-end gap-1">
             <Button size="icon" variant="ghost" aria-label={`Edit ${row.display_name}`} onClick={() => setEditing(row)}><Pencil className="h-4 w-4" /></Button>
-            <Button size="icon" variant="ghost" aria-label={row.status === "active" ? `Deactivate ${row.display_name}` : `Reactivate ${row.display_name}`} title={row.status === "active" ? "Deactivate" : "Reactivate"} onClick={() => void toggleActive(row)}><UserX className="h-4 w-4" /></Button>
+            <Button size="icon" variant="ghost" aria-label={row.status === "active" ? `Deactivate ${row.display_name}` : `Reactivate ${row.display_name}`} title={row.status === "active" ? "Deactivate" : "Reactivate"} onClick={() => (row.status === "active" ? setDeactivating(row) : void toggleActive(row))}><UserX className="h-4 w-4" /></Button>
             <Button size="icon" variant="ghost" aria-label={`Remove ${row.display_name}`} onClick={() => setDeleting(row)}><Trash2 className="h-4 w-4 text-rose-600" /></Button>
           </div>
         ),
@@ -88,11 +94,12 @@ export function TeamPage() {
         eyebrow="Admin"
         title="Team"
         description="People with access to this workspace and what they can do. Deactivating someone signs them out immediately."
-        actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing("new")}>Invite member</Button>}
+        actions={editable ? <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing("new")}>Invite member</Button> : undefined}
       />
+      {editable ? null : <Notice>{DEMO_READ_ONLY_NOTE}</Notice>}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[...ROLES].reverse().map((role) => (
-          <div key={role} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-[#0a1513]">
+          <div key={role} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-forest-950">
             <p className="text-sm font-semibold">{roleLabels[role]}</p>
             <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-zinc-400">{roleDescriptions[role]}</p>
           </div>
@@ -106,10 +113,20 @@ export function TeamPage() {
           error={users.error}
           onRetry={users.reload}
           getRowId={(row) => row.id}
-          empty={<EmptyState icon={<Users className="h-5 w-5" />} title="Only you so far" description="Invite managers and users to share the work." />}
+          empty={<EmptyState icon={<Users className="h-5 w-5" />} title="Only you so far" description={editable ? "Invite managers and users to share the work." : "The shared demo workspace has no other members."} />}
         />
       </Card>
       <UserDrawer user={editing} onClose={() => setEditing(null)} onSaved={() => void users.reload()} />
+      <ConfirmDialog
+        open={Boolean(deactivating)}
+        title="Deactivate this member?"
+        subject={deactivating ? `${deactivating.display_name} (${deactivating.email})` : ""}
+        description="They are signed out everywhere and cannot sign in until you reactivate them. Their past decisions stay in the audit trail."
+        confirmLabel="Deactivate"
+        busy={busy}
+        onConfirm={() => (deactivating ? toggleActive(deactivating) : undefined)}
+        onCancel={() => setDeactivating(null)}
+      />
       <ConfirmDialog
         open={Boolean(deleting)}
         title="Remove this member?"

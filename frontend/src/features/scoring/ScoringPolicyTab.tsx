@@ -17,8 +17,11 @@ const fields = [
 ] as const;
 
 export function ScoringPolicyTab() {
-  const { can } = useAuth();
+  const { can, canChange } = useAuth();
+  // Admins can try a configuration and preview its routing effect; activating
+  // it is refused in the shared demo, where it would change every visitor's view.
   const editable = can("settings:manage");
+  const canActivate = canChange("settings:manage");
   const state = useAsync(async () => ({ ...(await api.scoringPolicy()), history: await api.scoringHistory() }), []);
   const [config, setConfig] = useState<ScoringPolicy | null>(null);
   const [preview, setPreview] = useState<PolicyPreview | null>(null);
@@ -69,9 +72,10 @@ export function ScoringPolicyTab() {
           </fieldset>)}
         </div>
         {editable ? <>
-          <Input label="Reason for policy change" value={reason} minLength={3} maxLength={2000} disabled={busy} onChange={(event) => setReason(event.target.value)} />
+          {canActivate ? <Input label="Reason for policy change" value={reason} minLength={3} maxLength={2000} disabled={busy} onChange={(event) => setReason(event.target.value)} /> : null}
           <div className="flex flex-wrap gap-3"><Button variant="secondary" disabled={busy} onClick={() => void run(false)}>Preview routing changes</Button>
-            <Button disabled={busy || !preview || reason.trim().length < 3} loading={busy} onClick={() => void run(true)}>Activate policy</Button></div>
+            {canActivate ? <Button disabled={busy || !preview || reason.trim().length < 3} loading={busy} onClick={() => void run(true)}>Activate policy</Button> : null}</div>
+          {canActivate ? null : <p className="text-sm text-slate-500">Preview works here; activating a policy is not available in the shared demo workspace.</p>}
         </> : <p className="text-sm text-slate-500">Only workspace admins can change scoring policies.</p>}
         {error ? <p role="alert" className="text-sm text-rose-600 dark:text-rose-300">{error}</p> : null}
         {notice ? <p role="status" className="text-sm text-emerald-700 dark:text-emerald-300">{notice}</p> : null}

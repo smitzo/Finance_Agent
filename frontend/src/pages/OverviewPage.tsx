@@ -6,7 +6,7 @@ import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { DataTable, type Column } from "../components/ui/DataTable";
 import { KpiCard } from "../components/ui/KpiCard";
 import { PageHeader } from "../components/ui/PageHeader";
-import { ErrorState, LoadingBlock } from "../components/ui/States";
+import { ErrorState, LoadingBlock, Notice } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { IssueSummary } from "../features/bills/Findings";
@@ -49,7 +49,7 @@ export function OverviewPage() {
   const { session, can } = useAuth();
   const { data, error, loading, reload } = useAsync(loadOverview, [session?.tenantId]);
   const busy = Boolean(data && ((data.metrics.by_status.pending ?? 0) + (data.metrics.by_status.processing ?? 0) > 0));
-  usePolling(() => void reload(), 5000, busy);
+  const polling = usePolling(() => void reload(), 5000, busy, 10 * 60_000);
 
   if (error && !data) return <Card><ErrorState message={error} onRetry={reload} /></Card>;
   if (!data) return <Card><LoadingBlock rows={8} /></Card>;
@@ -67,7 +67,9 @@ export function OverviewPage() {
         title={`${greeting()}, ${name}`}
         description={
           inFlight
-            ? `${inFlight} invoice${inFlight === 1 ? " is" : "s are"} being audited right now. This page refreshes automatically.`
+            ? polling.stalled
+              ? `${inFlight} invoice${inFlight === 1 ? " is" : "s are"} still queued. Refresh to check again.`
+              : `${inFlight} invoice${inFlight === 1 ? " is" : "s are"} being audited right now. This page refreshes automatically.`
             : metrics.review_backlog
               ? `${metrics.review_backlog} invoice${metrics.review_backlog === 1 ? " needs" : "s need"} a reviewer decision.`
               : "Nothing is waiting on you. New invoices are audited as they arrive."
@@ -79,6 +81,11 @@ export function OverviewPage() {
           </>
         }
       />
+      {polling.stalled ? (
+        <Notice tone="warning" action={<Button size="sm" variant="secondary" onClick={polling.resume}>Check again</Button>}>
+          Some invoices are still queued after 10 minutes. The audit worker may be starting or busy.
+        </Notice>
+      ) : null}
 
       {!setupDone ? <SetupChecklist setup={setup} bills={metrics.total_bills} /> : null}
 
@@ -134,11 +141,11 @@ export function OverviewPage() {
 
       <section className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
         <Card className="overflow-hidden">
-          <CardHeader title="Latest invoices" actions={<a href={href("invoices")} className="text-xs font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">View all</a>} />
+          <CardHeader title="Latest invoices" actions={<a href={href("invoices")} className="text-xs font-semibold text-emerald-700 hover:underline dark:text-accent">View all</a>} />
           <RecentTable rows={recent} />
         </Card>
         <Card className="overflow-hidden">
-          <CardHeader title="Carriers by billed value" description="Held = invoices in review or dispute." actions={<a href={href("carriers")} className="text-xs font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">Manage</a>} />
+          <CardHeader title="Carriers by billed value" description="Held = invoices in review or dispute." actions={<a href={href("carriers")} className="text-xs font-semibold text-emerald-700 hover:underline dark:text-accent">Manage</a>} />
           <DataTable
             minWidth={360}
             dense
@@ -192,7 +199,7 @@ function DailyChart({ daily }: { daily: Metrics["daily"] }) {
           <div key={day.date} className="group relative flex h-full flex-1 flex-col justify-end" title={`${formatDate(day.date)}: ${day.bills} invoices, ${day.held} held, ${formatCurrency(day.billed_value)}`}>
             <div className="flex flex-col justify-end overflow-hidden rounded-t-[3px]" style={{ height: `${(day.bills / max) * 100}%` }}>
               <div className="bg-amber-400 dark:bg-amber-400/80" style={{ height: `${day.bills ? (day.held / day.bills) * 100 : 0}%` }} />
-              <div className="flex-1 bg-[#173b33] group-hover:bg-emerald-600 dark:bg-[#d8ff5f]/70 dark:group-hover:bg-[#d8ff5f]" />
+              <div className="flex-1 bg-forest-800 group-hover:bg-emerald-600 dark:bg-accent/70 dark:group-hover:bg-accent" />
             </div>
           </div>
         ))}
@@ -224,7 +231,7 @@ function SetupChecklist({ setup, bills }: { setup: OverviewData["setup"]; bills:
         {steps.map((step) => {
           const Icon = step.icon;
           return (
-            <a key={step.label} href={step.link} className="flex gap-3 bg-white p-4 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:bg-[#0a1513] dark:hover:bg-white/[0.04]">
+            <a key={step.label} href={step.link} className="flex gap-3 bg-white p-4 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:bg-forest-950 dark:hover:bg-white/[0.04]">
               {step.done ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" /> : <Circle className="h-5 w-5 shrink-0 text-slate-300" />}
               <span>
                 <span className="flex items-center gap-1.5 text-sm font-semibold"><Icon className="h-3.5 w-3.5 text-slate-400" />{step.label}</span>

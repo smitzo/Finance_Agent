@@ -32,7 +32,7 @@ export function FindingsList({ findings, emptyText = "No findings recorded yet."
       ))}
       {!problems.length && !showPassed ? <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-100">All {passed.length} checks passed.</p> : null}
       {passed.length ? (
-        <button onClick={() => setShowPassed((value) => !value)} className="justify-self-start rounded text-xs font-semibold text-emerald-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-[#d8ff5f]">
+        <button onClick={() => setShowPassed((value) => !value)} className="justify-self-start rounded text-xs font-semibold text-emerald-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 dark:text-accent">
           {showPassed ? "Hide passed checks" : `Show ${passed.length} passed checks`}
         </button>
       ) : null}

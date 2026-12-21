@@ -65,7 +65,7 @@ export function ResolveDisputeModal({ bill, onClose, onResolved }: { bill: BillS
       <div className="grid gap-4">
         <div role="radiogroup" className="grid gap-2">
           {outcomes.map((item) => (
-            <label key={item.id} className={`flex cursor-pointer gap-3 rounded-xl border p-3 transition ${outcome === item.id ? "border-emerald-500 bg-emerald-50/60 dark:border-[#d8ff5f]/50 dark:bg-white/[0.04]" : "border-slate-200 hover:border-slate-300 dark:border-white/10"}`}>
+            <label key={item.id} className={`flex cursor-pointer gap-3 rounded-xl border p-3 transition ${outcome === item.id ? "border-emerald-500 bg-emerald-50/60 dark:border-accent/50 dark:bg-white/[0.04]" : "border-slate-200 hover:border-slate-300 dark:border-white/10"}`}>
               <input type="radio" name="outcome" className="mt-1 accent-emerald-600" checked={outcome === item.id} onChange={() => setOutcome(item.id)} />
               <span>
                 <span className="block text-sm font-semibold">{item.title}</span>

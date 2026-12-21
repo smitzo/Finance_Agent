@@ -363,6 +363,10 @@ export type Metrics = {
   top_exceptions: Array<{ code: string; count: number }>;
   carriers: Array<{ carrier_id: string | null; carrier_name: string; bills: number; billed_value: number; held: number }>;
   daily: Array<{ date: string; bills: number; billed_value: number; held: number }>;
+  rejected_value?: number;
+  monthly: Array<{ month: string; bills: number; billed_value: number; approved_value: number; held: number; recovered_value: number }>;
+  lanes: Array<{ lane: string | null; bills: number; billed_value: number; held: number }>;
+  filters?: { date_from: string | null; date_to: string | null; carrier_id: string | null };
 };
 
 export type HealthStatus = { status: string; [key: string]: unknown };

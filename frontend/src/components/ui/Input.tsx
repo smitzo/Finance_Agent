@@ -28,7 +28,7 @@ export function FieldShell({ label, hint, error, required, htmlFor, children, cl
 }
 
 export const fieldClass =
-  "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 aria-[invalid=true]:border-rose-400 dark:border-white/10 dark:bg-white/[0.05] dark:text-white dark:placeholder:text-zinc-500 dark:focus:border-[#d8ff5f]/60 dark:focus:ring-[#d8ff5f]/15 dark:disabled:bg-white/[0.02]";
+  "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400 aria-[invalid=true]:border-rose-400 dark:border-white/10 dark:bg-white/[0.05] dark:text-white dark:placeholder:text-zinc-500 dark:focus:border-accent/60 dark:focus:ring-accent/15 dark:disabled:bg-white/[0.02]";
 
 type BaseProps = { label: string; hint?: ReactNode; error?: string | null; wrapperClassName?: string };
 

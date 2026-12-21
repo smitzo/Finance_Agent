@@ -289,7 +289,7 @@ function BatchImport() {
           </div>
           <div className="max-h-[480px] overflow-auto rounded-xl border border-slate-200 dark:border-white/10">
             <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 dark:bg-[#0d1b18] dark:text-zinc-400">
+              <thead className="sticky top-0 bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 dark:bg-forest-900 dark:text-zinc-400">
                 <tr><th className="px-3 py-2">Row</th><th className="px-3 py-2">Bill number</th><th className="px-3 py-2">Carrier</th><th className="px-3 py-2">Date</th><th className="px-3 py-2">Lane</th><th className="px-3 py-2 text-right">Total</th><th className="px-3 py-2">Result</th></tr>
               </thead>
               <tbody>

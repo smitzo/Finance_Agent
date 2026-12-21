@@ -159,7 +159,7 @@ export function ShipmentDetailPage({ shipmentId }: { shipmentId: string }) {
                 columns={1}
                 items={[
                   ["Carrier", shipment.carrier_name],
-                  ["Contract", shipment.contract_id ? <a key="c" href={href("contracts", { q: shipment.contract_id })} className="text-emerald-700 hover:underline dark:text-[#d8ff5f]">{shipment.contract_id}</a> : "Not linked"],
+                  ["Contract", shipment.contract_id ? <a key="c" href={href("contracts", { q: shipment.contract_id })} className="text-emerald-700 hover:underline dark:text-accent">{shipment.contract_id}</a> : "Not linked"],
                   ["Lane", shipment.lane],
                   ["Shipped", formatDate(shipment.shipment_date)],
                   ["Notes", shipment.notes ?? "—"],

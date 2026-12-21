@@ -50,9 +50,18 @@ export function csvToObjects(text: string): Record<string, string>[] {
   return rows.map((cells) => Object.fromEntries(keys.map((key, index) => [key, (cells[index] ?? "").trim()])));
 }
 
-function escapeCell(value: unknown): string {
+/**
+ * Text that a spreadsheet would run as a formula (=, +, -, @, tab or carriage
+ * return first, even after spaces) gets a leading apostrophe. Carrier names and
+ * bill numbers come from other people, so an export must not execute them.
+ */
+function neutralizeFormula(text: string): string {
+  return /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+}
+
+export function escapeCell(value: unknown): string {
   if (value === null || value === undefined) return "";
-  const text = String(value);
+  const text = typeof value === "string" ? neutralizeFormula(value) : String(value);
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

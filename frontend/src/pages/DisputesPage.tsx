@@ -1,5 +1,5 @@
-import { RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { FilterX, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { DataTable, type Column } from "../components/ui/DataTable";
@@ -7,13 +7,17 @@ import { KpiCard } from "../components/ui/KpiCard";
 import { PageHeader } from "../components/ui/PageHeader";
 import { EmptyState } from "../components/ui/States";
 import { Segmented } from "../components/ui/Tabs";
+import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { BillBulkActions } from "../features/bulk/BulkActions";
+import { useCarrierOptions } from "../lib/useCarriers";
+import { useSelection } from "../lib/useSelection";
 import { useAuth } from "../context/AuthContext";
 import { IssueSummary } from "../features/bills/Findings";
 import { ResolveDisputeModal } from "../features/bills/ResolveDisputeModal";
 import { api } from "../lib/api";
 import { formatCompactCurrency, formatCurrency, formatDate, formatRelative, humanize } from "../lib/format";
 import { href } from "../lib/router";
-import { useAsync } from "../lib/useAsync";
+import { useAsync, useDebounced } from "../lib/useAsync";
 import type { BillSummary } from "../types";
 
 const PAGE_SIZE = 50;
@@ -23,14 +27,27 @@ export function DisputesPage() {
   const [view, setView] = useState<"open" | "resolved">("open");
   const [offset, setOffset] = useState(0);
   const [resolving, setResolving] = useState<BillSummary | null>(null);
-  const open = useAsync(() => api.bills({ status: ["disputed"], sort: "created_at", limit: PAGE_SIZE, offset: view === "open" ? offset : 0 }), [view, offset]);
+  const [q, setQ] = useState("");
+  const [carrier, setCarrier] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const carriers = useCarrierOptions();
+  const debouncedQ = useDebounced(q, 350);
+  const filterKey = [debouncedQ, carrier, from, to].join("|");
+  const filters = { q: debouncedQ || undefined, carrier_id: carrier || undefined, date_from: from || undefined, date_to: to || undefined };
+  const filtered = Boolean(debouncedQ || carrier || from || to);
+  useEffect(() => setOffset(0), [filterKey, view]);
+  const selection = useSelection(`${filterKey}|${view}`);
+  const canBulk = can("bills:reaudit") || can("bills:delete");
+
+  const open = useAsync(() => api.bills({ ...filters, status: ["disputed"], sort: "created_at", limit: PAGE_SIZE, offset: view === "open" ? offset : 0 }), [filterKey, view, offset]);
   const metrics = useAsync(() => api.metrics(), []);
-  // Resolved disputes are approved or rejected bills with a recorded resolution (latest 500).
+  // Resolved disputes: approved or rejected bills with a recorded resolution.
   const resolved = useAsync(
-    () => (view === "resolved" ? api.bills({ status: ["approved", "rejected"], sort: "-updated_at", limit: 500 }) : Promise.resolve(null)),
-    [view],
+    () => (view === "resolved" ? api.bills({ ...filters, status: ["approved", "rejected"], resolved: true, sort: "-updated_at", limit: PAGE_SIZE, offset }) : Promise.resolve(null)),
+    [filterKey, view, offset],
   );
-  const resolvedRows = (resolved.data?.items ?? []).filter((row) => Boolean(row.resolution));
+  const resolvedRows = resolved.data?.items ?? [];
 
   const reload = () => {
     void open.reload();
@@ -80,8 +97,19 @@ export function DisputesPage() {
       </section>
       <Card className="overflow-hidden">
         <div className="border-b border-slate-200 p-4 dark:border-white/10">
-          <Segmented options={[{ id: "open", label: "Open", count: open.data?.total }, { id: "resolved", label: "Resolved & recovered" }]} value={view} onChange={(next) => { setView(next); setOffset(0); }} />
+          <Segmented options={[{ id: "open", label: "Open", count: open.data?.total }, { id: "resolved", label: "Resolved & recovered", count: resolved.data?.total }]} value={view} onChange={(next) => { setView(next); setOffset(0); }} />
         </div>
+        <Toolbar>
+          <SearchInput value={q} onChange={setQ} placeholder="Search number, carrier or lane" className="lg:max-w-xs" />
+          <FilterSelect label="Carrier" value={carrier} onChange={setCarrier}>
+            <option value="">All carriers</option>
+            {carriers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </FilterSelect>
+          <FilterDate label="Billed from" value={from} onChange={setFrom} />
+          <FilterDate label="To" value={to} onChange={setTo} />
+          {filtered ? <Button variant="ghost" size="sm" icon={<FilterX className="h-3.5 w-3.5" />} onClick={() => { setQ(""); setCarrier(""); setFrom(""); setTo(""); }}>Clear</Button> : null}
+        </Toolbar>
+        {canBulk ? <BillBulkActions selected={selection.selected} onClear={selection.clear} onDone={reload} actions={view === "open" ? ["reaudit", "delete"] : ["delete"]} /> : null}
         {view === "open" ? (
           <DataTable
             rows={open.data?.items ?? []}
@@ -91,6 +119,7 @@ export function DisputesPage() {
             onRetry={open.reload}
             getRowId={(row) => row.id}
             rowHref={(row) => href(`invoices/${encodeURIComponent(row.id)}`)}
+            selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected } : undefined}
             pagination={open.data ? { total: open.data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
             empty={<EmptyState icon={<ShieldCheck className="h-5 w-5" />} title="No open disputes" description="When a reviewer disputes an invoice it lands here until the carrier responds." />}
           />
@@ -103,6 +132,8 @@ export function DisputesPage() {
             onRetry={resolved.reload}
             getRowId={(row) => row.id}
             rowHref={(row) => href(`invoices/${encodeURIComponent(row.id)}`)}
+            selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected } : undefined}
+            pagination={resolved.data ? { total: resolved.data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
             empty={<EmptyState title="No resolved disputes yet" description="Credit notes and withdrawn invoices appear here with the amount recovered." />}
           />
         )}

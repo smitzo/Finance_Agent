@@ -71,12 +71,12 @@ export function Drawer({ open, onClose, title, eyebrow, description, children, f
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`flex h-full w-full ${widths[width]} flex-col bg-white shadow-2xl outline-none dark:bg-[#0b1714]`}
+        className={`flex h-full w-full ${widths[width]} flex-col bg-white shadow-2xl outline-none dark:bg-forest-900`}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5 dark:border-white/10">
           <div className="min-w-0">
-            {eyebrow ? <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-700 dark:text-[#d8ff5f]">{eyebrow}</p> : null}
+            {eyebrow ? <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-700 dark:text-accent">{eyebrow}</p> : null}
             <h2 id={titleId} className="mt-1 text-lg font-semibold text-slate-950 dark:text-white">{title}</h2>
             {description ? <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">{description}</p> : null}
           </div>
@@ -113,7 +113,7 @@ export function Modal({ open, onClose, title, description, children, footer, ton
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="w-full max-w-md rounded-2xl bg-white shadow-2xl outline-none dark:bg-[#0d1b18] dark:ring-1 dark:ring-white/10"
+        className="w-full max-w-md rounded-2xl bg-white shadow-2xl outline-none dark:bg-forest-900 dark:ring-1 dark:ring-white/10"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="px-6 pt-6">

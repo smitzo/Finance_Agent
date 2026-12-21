@@ -27,6 +27,10 @@ export function AuthScreen({
   const [mode, setMode] = useState<Mode | null>(initialMode ?? (notice ? "signin" : null));
 
   useEffect(() => {
+    // Start waking a sleeping backend while the visitor reads the landing page.
+    void api.wake();
+  }, []);
+  useEffect(() => {
     if (initialMode) setMode(initialMode);
   }, [initialMode]);
   useEffect(() => {
@@ -214,6 +218,29 @@ function IntroVideo() {
   );
 }
 
+/** True once `busy` has lasted `ms`: a sleeping free-plan backend needs about a minute to start. */
+function useSlow(busy: boolean, ms = 5000): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) {
+      setSlow(false);
+      return undefined;
+    }
+    const handle = window.setTimeout(() => setSlow(true), ms);
+    return () => window.clearTimeout(handle);
+  }, [busy, ms]);
+  return slow;
+}
+
+function SlowServerNotice({ show }: { show: boolean }) {
+  if (!show) return null;
+  return (
+    <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
+      Starting the server. After a quiet period this can take up to a minute; please keep this page open.
+    </p>
+  );
+}
+
 function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700 dark:border-rose-400/20 dark:bg-rose-400/10 dark:text-rose-200">{message}</p>;
@@ -233,6 +260,7 @@ function SignInForm({ onSwitch, ssoTicket, ssoError }: { onSwitch: () => void; s
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(ssoError ? SSO_ERRORS[ssoError] ?? "Single sign-on failed. Please try again." : null);
   const [busy, setBusy] = useState(false);
+  const slow = useSlow(busy);
   const [sso, setSso] = useState<SsoConfig | null>(null);
   const exchanging = useRef(false);
 
@@ -291,6 +319,7 @@ function SignInForm({ onSwitch, ssoTicket, ssoError }: { onSwitch: () => void; s
         <Input label="Email" required autoComplete="username" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@company.com" />
         <Input label="Password" required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
         <FormError message={error} />
+        <SlowServerNotice show={slow} />
         <Button type="submit" size="lg" loading={busy} icon={<KeyRound className="h-4 w-4" />}>Sign in</Button>
       </form>
       <p className="text-sm text-slate-500 dark:text-zinc-400">
@@ -321,6 +350,7 @@ function SignUpForm({ onSwitch }: { onSwitch: () => void }) {
   const [form, setForm] = useState({ company_name: "", display_name: "", email: "", password: "", confirm: "" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const slow = useSlow(busy);
   const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
 
   const passwordError = form.password && form.password.length < 8 ? "Use at least 8 characters." : null;
@@ -358,6 +388,7 @@ function SignUpForm({ onSwitch }: { onSwitch: () => void }) {
         <Input label="Confirm password" required type="password" autoComplete="new-password" value={form.confirm} onChange={(event) => update("confirm", event.target.value)} error={confirmError} />
       </div>
       <FormError message={error} />
+      <SlowServerNotice show={slow} />
       <Button type="submit" size="lg" loading={busy} icon={<ArrowRight className="h-4 w-4" />}>Create workspace</Button>
       <p className="text-sm text-slate-500 dark:text-zinc-400">
         Already have an account? <button type="button" onClick={onSwitch} className="font-semibold text-emerald-700 hover:underline dark:text-[#d8ff5f]">Sign in</button>

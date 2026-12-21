@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, configureApi } from "../lib/api";
-import { can, type Permission } from "../lib/permissions";
+import { DEMO_READ_ONLY, can, isDemoUserId, type Permission } from "../lib/permissions";
 import type { AuthResponse, Session, SignupInput } from "../types";
 
 const STORAGE_KEY = "freightflow-session";
@@ -14,7 +14,11 @@ type AuthContextValue = {
   /** Completes single sign-on with the one-time ticket from the provider redirect. */
   completeSso: (ticket: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Whether the role allows the permission (decides what is shown). */
   can: (permission: Permission) => boolean;
+  /** Whether the session may change it: false for workspace-wide settings in the shared demo. */
+  canChange: (permission: Permission) => boolean;
+  isDemo: boolean;
   clearNotice: () => void;
 };
 
@@ -108,6 +112,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.location.hash = "";
       },
       can: (permission) => can(session?.user.role, permission),
+      canChange: (permission) =>
+        can(session?.user.role, permission) && !(isDemoUserId(session?.user.id) && DEMO_READ_ONLY.includes(permission)),
+      isDemo: isDemoUserId(session?.user.id),
       clearNotice: () => setNotice(null),
     }),
     [session, notice, persist],

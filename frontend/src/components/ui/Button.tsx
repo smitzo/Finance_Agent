@@ -6,8 +6,8 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "accent";
 type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "bg-[#173b33] text-white shadow-sm hover:bg-[#245447] dark:bg-[#d8ff5f] dark:text-[#07110f] dark:hover:bg-[#e5ff93]",
-  accent: "bg-[#d8ff5f] text-[#07110f] shadow-sm hover:bg-[#e5ff93]",
+  primary: "bg-forest-800 text-white shadow-sm hover:bg-forest-700 dark:bg-accent dark:text-accent-ink dark:hover:bg-accent-hover",
+  accent: "bg-accent text-accent-ink shadow-sm hover:bg-accent-hover",
   secondary: "border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 dark:border-white/10 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/[0.1]",
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white",
   danger: "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-400/25 dark:bg-rose-400/10 dark:text-rose-200 dark:hover:bg-rose-400/15",
@@ -28,7 +28,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 export const focusRing =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-[#d8ff5f] dark:focus-visible:ring-offset-[#07100e]";
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-accent dark:focus-visible:ring-offset-forest-950";
 
 export function Button({ className = "", variant = "primary", size = "md", icon, loading = false, disabled, children, type = "button", ...props }: ButtonProps) {
   return (

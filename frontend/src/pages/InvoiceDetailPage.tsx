@@ -6,7 +6,7 @@ import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { DescriptionList } from "../components/ui/DescriptionList";
 import { ConfirmDialog } from "../components/ui/Overlay";
 import { PageHeader } from "../components/ui/PageHeader";
-import { ErrorState, LoadingBlock } from "../components/ui/States";
+import { ErrorState, LoadingBlock, Notice } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { Tabs } from "../components/ui/Tabs";
 import { useAuth } from "../context/AuthContext";
@@ -38,7 +38,7 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
     void audit.reload();
   };
   const inFlight = bill.data?.status === "pending" || bill.data?.status === "processing";
-  usePolling(reloadAll, 3000, inFlight);
+  const polling = usePolling(reloadAll, 3000, inFlight, 5 * 60_000);
 
   if (bill.error && !bill.data) {
     return (
@@ -108,7 +108,11 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
         }
       />
 
-      {inFlight ? (
+      {inFlight && polling.stalled ? (
+        <Notice tone="warning" action={<Button size="sm" variant="secondary" onClick={polling.resume}>Check again</Button>}>
+          Still queued after 5 minutes. The audit worker may be starting or busy.
+        </Notice>
+      ) : inFlight ? (
         <p className="flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-100">
           <Clock3 className="h-4 w-4" /> The audit is running. This page updates automatically.
         </p>
@@ -239,7 +243,7 @@ function SummaryTab({ bill, findings }: { bill: Bill; findings: Issue[] }) {
         items={[
           ["Bill date", formatDate(bill.bill_date)],
           ["Lane", bill.lane],
-          ["Shipment", bill.shipment_reference ? <a key="s" className="text-emerald-700 hover:underline dark:text-[#d8ff5f]" href={href(`shipments/${encodeURIComponent(bill.shipment_reference)}`)}>{bill.shipment_reference}</a> : "—"],
+          ["Shipment", bill.shipment_reference ? <a key="s" className="text-emerald-700 hover:underline dark:text-accent" href={href(`shipments/${encodeURIComponent(bill.shipment_reference)}`)}>{bill.shipment_reference}</a> : "—"],
           ["Carrier ID", bill.carrier_id ?? "Unresolved"],
           ["Billed weight", formatNumber(bill.billed_weight_kg, " kg")],
           ["Billing unit", bill.billing_unit === "FTL" ? "Full truckload" : "Per kg"],
@@ -290,7 +294,7 @@ function EvidenceTab({ bill }: { bill: Bill }) {
         {contract ? (
           <div className="mt-3 rounded-xl border border-slate-200 p-4 dark:border-white/10">
             <p className="text-sm font-semibold">
-              <a className="text-emerald-700 hover:underline dark:text-[#d8ff5f]" href={href("contracts", { q: contract.id })}>{contract.id}</a>
+              <a className="text-emerald-700 hover:underline dark:text-accent" href={href("contracts", { q: contract.id })}>{contract.id}</a>
               {contract.effective_date ? <span className="ml-2 text-xs font-normal text-slate-500">{formatDate(contract.effective_date)} – {formatDate(contract.expiry_date)}</span> : null}
             </p>
             {contract.notes ? <p className="mt-1 text-xs text-slate-500 dark:text-zinc-400">{contract.notes}</p> : null}
@@ -338,7 +342,7 @@ function EvidenceTab({ bill }: { bill: Bill }) {
                 {priorIds.map((id, index) => (
                   <span key={id}>
                     {index ? ", " : ""}
-                    <a className="text-emerald-700 hover:underline dark:text-[#d8ff5f]" href={href(`invoices/${encodeURIComponent(id)}`)}>{id}</a>
+                    <a className="text-emerald-700 hover:underline dark:text-accent" href={href(`invoices/${encodeURIComponent(id)}`)}>{id}</a>
                   </span>
                 ))}
               </p>
@@ -392,7 +396,7 @@ function AuditTrail({ events, loading, error }: { events: AuditEvent[]; loading:
         return (
           <li key={`${event.event}-${index}`} className="grid grid-cols-[20px_1fr] gap-3">
             <div className="flex flex-col items-center">
-              <span className={`mt-1.5 h-2.5 w-2.5 rounded-full ${event.event === "agent_error" ? "bg-rose-500" : event.actor ? "bg-[#173b33] dark:bg-[#d8ff5f]" : "bg-emerald-500"}`} />
+              <span className={`mt-1.5 h-2.5 w-2.5 rounded-full ${event.event === "agent_error" ? "bg-rose-500" : event.actor ? "bg-forest-800 dark:bg-accent" : "bg-emerald-500"}`} />
               {index < events.length - 1 ? <span className="w-px flex-1 bg-slate-200 dark:bg-white/10" /> : null}
             </div>
             <div className="pb-5">

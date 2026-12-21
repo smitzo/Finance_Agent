@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2, Truck } from "lucide-react";
+import { FilterX, Pencil, Plus, Trash2, Truck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -8,7 +8,9 @@ import { Input, Select } from "../components/ui/Input";
 import { ConfirmDialog, Drawer } from "../components/ui/Overlay";
 import { PageHeader } from "../components/ui/PageHeader";
 import { EmptyState } from "../components/ui/States";
-import { FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { RecordBulkActions } from "../features/bulk/BulkActions";
+import { useSelection } from "../lib/useSelection";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
@@ -25,14 +27,20 @@ export function CarriersPage() {
   const { showToast } = useToast();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Carrier | "new" | null>(null);
   const [deleting, setDeleting] = useState<Carrier | null>(null);
   const [busy, setBusy] = useState(false);
   const debouncedQ = useDebounced(q);
-  useEffect(() => setOffset(0), [debouncedQ, status]);
+  const filterKey = [debouncedQ, status, from, to].join("|");
+  useEffect(() => setOffset(0), [filterKey]);
+  const filtered = Boolean(debouncedQ || status || from || to);
+  const selection = useSelection(filterKey);
+  const canBulk = can("records:write") || can("records:delete");
 
-  const page = useAsync(() => api.carriers({ q: debouncedQ || undefined, status: status || undefined, limit: PAGE_SIZE, offset }), [debouncedQ, status, offset]);
+  const page = useAsync(() => api.carriers({ q: debouncedQ || undefined, status: status || undefined, date_from: from || undefined, date_to: to || undefined, limit: PAGE_SIZE, offset }), [filterKey, offset]);
 
   async function remove() {
     if (!deleting) return;
@@ -62,9 +70,9 @@ export function CarriersPage() {
       ),
     },
     { key: "gstin", header: "GSTIN", hideOnMobile: true, render: (row) => <span className="font-mono text-xs">{row.gstin ?? "—"}</span> },
-    { key: "contracts", header: "Contracts", align: "right", render: (row) => <a onClick={(event) => event.stopPropagation()} className="tabular-nums text-emerald-700 hover:underline dark:text-[#d8ff5f]" href={href("contracts", { carrier: row.id })}>{row.contract_count}</a> },
-    { key: "shipments", header: "Shipments", align: "right", hideOnMobile: true, render: (row) => <a onClick={(event) => event.stopPropagation()} className="tabular-nums text-emerald-700 hover:underline dark:text-[#d8ff5f]" href={href("shipments", { carrier: row.id })}>{row.shipment_count}</a> },
-    { key: "bills", header: "Invoices", align: "right", hideOnMobile: true, render: (row) => <a onClick={(event) => event.stopPropagation()} className="tabular-nums text-emerald-700 hover:underline dark:text-[#d8ff5f]" href={href("invoices", { carrier: row.id })}>{row.bill_count}</a> },
+    { key: "contracts", header: "Contracts", align: "right", render: (row) => <a onClick={(event) => event.stopPropagation()} className="tabular-nums text-emerald-700 hover:underline dark:text-accent" href={href("contracts", { carrier: row.id })}>{row.contract_count}</a> },
+    { key: "shipments", header: "Shipments", align: "right", hideOnMobile: true, render: (row) => <a onClick={(event) => event.stopPropagation()} className="tabular-nums text-emerald-700 hover:underline dark:text-accent" href={href("shipments", { carrier: row.id })}>{row.shipment_count}</a> },
+    { key: "bills", header: "Invoices", align: "right", hideOnMobile: true, render: (row) => <a onClick={(event) => event.stopPropagation()} className="tabular-nums text-emerald-700 hover:underline dark:text-accent" href={href("invoices", { carrier: row.id })}>{row.bill_count}</a> },
     { key: "open", header: "Open exceptions", align: "right", render: (row) => (row.open_exceptions ? <Badge tone="warn">{row.open_exceptions}</Badge> : <span className="text-slate-400">0</span>) },
     { key: "status", header: "Status", render: (row) => <Badge tone={row.status === "active" ? "good" : "neutral"}>{row.status}</Badge> },
     {
@@ -96,7 +104,20 @@ export function CarriersPage() {
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
           </FilterSelect>
+          <FilterDate label="Onboarded from" value={from} onChange={setFrom} />
+          <FilterDate label="To" value={to} onChange={setTo} />
+          {filtered ? <Button variant="ghost" size="sm" icon={<FilterX className="h-3.5 w-3.5" />} onClick={() => { setQ(""); setStatus(""); setFrom(""); setTo(""); }}>Clear</Button> : null}
         </Toolbar>
+        {canBulk ? (
+          <RecordBulkActions
+            kind="carriers"
+            noun="carriers"
+            selected={selection.selected}
+            onClear={selection.clear}
+            onDone={() => void page.reload()}
+            statuses={[{ status: "active", label: "Activate", done: "activated" }, { status: "inactive", label: "Deactivate", done: "deactivated" }]}
+          />
+        ) : null}
         <DataTable
           rows={page.data?.items ?? []}
           columns={columns}
@@ -105,6 +126,7 @@ export function CarriersPage() {
           onRetry={page.reload}
           getRowId={(row) => row.id}
           onRowClick={can("records:write") ? (row) => setEditing(row) : undefined}
+          selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected } : undefined}
           pagination={page.data ? { total: page.data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
           empty={
             <EmptyState

@@ -15,7 +15,7 @@ export function SearchInput({ value, onChange, placeholder = "Search", className
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-9 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 dark:border-white/10 dark:bg-white/[0.04] dark:focus:border-[#d8ff5f]/60 dark:focus:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
+        className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-9 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 dark:border-white/10 dark:bg-white/[0.04] dark:focus:border-accent/60 dark:focus:bg-white/[0.06] [&::-webkit-search-cancel-button]:hidden"
       />
       {value ? (
         <button onClick={() => onChange("")} aria-label="Clear search" className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-white">

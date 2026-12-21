@@ -26,6 +26,19 @@ export function can(role: Role | undefined | null, permission: Permission): bool
   return (grants[role] ?? VIEWER).includes(permission);
 }
 
+/**
+ * The public demo login lands every visitor in one shared workspace as admin.
+ * They may look at everything, but the API refuses changes that every other
+ * visitor would see (app/auth.py require_workspace_owner).
+ */
+export const DEMO_READ_ONLY: Permission[] = ["team:manage", "settings:manage"];
+export const DEMO_READ_ONLY_NOTE = "Read-only in the shared demo workspace. Create your own workspace to change this.";
+
+/** Demo sessions are the only app sessions without a database user ("bootstrap:<name>"). */
+export function isDemoUserId(id: string | undefined | null): boolean {
+  return Boolean(id && id.startsWith("bootstrap:"));
+}
+
 export const ROLES: Role[] = ["viewer", "user", "manager", "admin"];
 
 export const roleLabels: Record<Role, string> = {

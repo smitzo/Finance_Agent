@@ -1,4 +1,4 @@
-import { Copy, FileText, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Copy, FileText, FilterX, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -8,7 +8,9 @@ import { Input, NumberInput, Select, Textarea } from "../components/ui/Input";
 import { ConfirmDialog, Drawer } from "../components/ui/Overlay";
 import { PageHeader } from "../components/ui/PageHeader";
 import { EmptyState } from "../components/ui/States";
-import { FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { RecordBulkActions } from "../features/bulk/BulkActions";
+import { useSelection } from "../lib/useSelection";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
@@ -44,6 +46,9 @@ export function ContractsPage({ params }: { params: URLSearchParams }) {
   const { showToast } = useToast();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [carrier, setCarrier] = useState(params.get("carrier") ?? "");
+  const [status, setStatus] = useState(params.get("status") ?? "");
+  const [from, setFrom] = useState(params.get("from") ?? "");
+  const [to, setTo] = useState(params.get("to") ?? "");
   const [offset, setOffset] = useState(0);
   const [carriers, setCarriers] = useState<Carrier[]>([]);
   const [editing, setEditing] = useState<Contract | "new" | null>(null);
@@ -55,12 +60,16 @@ export function ContractsPage({ params }: { params: URLSearchParams }) {
   useEffect(() => {
     api.carriers({ limit: 500 }).then((page) => setCarriers(page.items)).catch(() => setCarriers([]));
   }, []);
+  const filterKey = [debouncedQ, carrier, status, from, to].join("|");
+  const filtered = Boolean(debouncedQ || carrier || status || from || to);
+  const selection = useSelection(filterKey);
+  const canBulk = can("records:write") || can("records:delete");
   useEffect(() => {
     setOffset(0);
-    replaceParams({ q: debouncedQ || undefined, carrier: carrier || undefined });
-  }, [debouncedQ, carrier]);
+    replaceParams({ q: debouncedQ || undefined, carrier: carrier || undefined, status: status || undefined, from: from || undefined, to: to || undefined });
+  }, [debouncedQ, carrier, status, from, to]);
 
-  const page = useAsync(() => api.contracts({ q: debouncedQ || undefined, carrier_id: carrier || undefined, limit: PAGE_SIZE, offset }), [debouncedQ, carrier, offset]);
+  const page = useAsync(() => api.contracts({ q: debouncedQ || undefined, carrier_id: carrier || undefined, status: status || undefined, date_from: from || undefined, date_to: to || undefined, limit: PAGE_SIZE, offset }), [filterKey, offset]);
 
   async function remove() {
     if (!deleting) return;
@@ -126,7 +135,28 @@ export function ContractsPage({ params }: { params: URLSearchParams }) {
             <option value="">All carriers</option>
             {carriers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </FilterSelect>
+          <FilterSelect label="Status" value={status} onChange={setStatus}>
+            <option value="">All statuses</option>
+            {["active", "draft", "suspended", "expired", "inactive"].map((item) => <option key={item} value={item}>{item[0].toUpperCase() + item.slice(1)}</option>)}
+          </FilterSelect>
+          <FilterDate label="In force from" value={from} onChange={setFrom} />
+          <FilterDate label="To" value={to} onChange={setTo} />
+          {filtered ? <Button variant="ghost" size="sm" icon={<FilterX className="h-3.5 w-3.5" />} onClick={() => { setQ(""); setCarrier(""); setStatus(""); setFrom(""); setTo(""); }}>Clear</Button> : null}
         </Toolbar>
+        {canBulk ? (
+          <RecordBulkActions
+            kind="contracts"
+            noun="contracts"
+            selected={selection.selected}
+            onClear={selection.clear}
+            onDone={() => void page.reload()}
+            statuses={[
+              { status: "active", label: "Activate", done: "activated" },
+              { status: "suspended", label: "Suspend", done: "suspended" },
+              { status: "expired", label: "Mark expired", done: "marked expired" },
+            ]}
+          />
+        ) : null}
         <DataTable
           rows={page.data?.items ?? []}
           columns={columns}
@@ -135,6 +165,7 @@ export function ContractsPage({ params }: { params: URLSearchParams }) {
           onRetry={page.reload}
           getRowId={(row) => row.id}
           onRowClick={(row) => setEditing(row)}
+          selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected } : undefined}
           pagination={page.data ? { total: page.data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
           empty={
             <EmptyState

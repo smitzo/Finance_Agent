@@ -20,7 +20,7 @@ export function PageHeader({ eyebrow, title, description, actions, back, meta }:
             <ArrowLeft className="h-3.5 w-3.5" /> {back.label}
           </a>
         ) : null}
-        {eyebrow ? <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-700 dark:text-[#d8ff5f]">{eyebrow}</p> : null}
+        {eyebrow ? <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-700 dark:text-accent">{eyebrow}</p> : null}
         <h1 className="mt-1.5 break-words text-2xl font-semibold tracking-[-0.02em] text-slate-950 dark:text-white md:text-[28px]">{title}</h1>
         {description ? <p className="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500 dark:text-zinc-400">{description}</p> : null}
         {meta ? <div className="mt-3 flex flex-wrap items-center gap-2">{meta}</div> : null}

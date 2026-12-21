@@ -4,17 +4,19 @@ import { Button, LinkButton } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { DataTable, type Column } from "../components/ui/DataTable";
 import { PageHeader } from "../components/ui/PageHeader";
-import { EmptyState } from "../components/ui/States";
+import { EmptyState, Notice } from "../components/ui/States";
 import { StatusBadge, billStatuses, statusLabel } from "../components/ui/StatusBadge";
 import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { IssueSummary } from "../features/bills/Findings";
+import { BillBulkActions } from "../features/bulk/BulkActions";
 import { api, fetchAllBills } from "../lib/api";
 import { downloadText, toCsv } from "../lib/csv";
 import { formatCurrency, formatDate, formatPercent, todayIso } from "../lib/format";
 import { href, replaceParams } from "../lib/router";
 import { useAsync, useDebounced, usePolling } from "../lib/useAsync";
+import { useSelection } from "../lib/useSelection";
 import type { BillSummary, Carrier } from "../types";
 
 const PAGE_SIZE = 50;
@@ -66,9 +68,11 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
   };
   const { data, error, loading, reload } = useAsync(() => api.bills({ ...query, limit: PAGE_SIZE, offset }), [debouncedQ, status, carrier, from, to, sort, offset]);
   const rows = data?.items ?? [];
-  usePolling(() => void reload(), 5000, rows.some((row) => row.status === "pending" || row.status === "processing"));
+  const polling = usePolling(() => void reload(), 5000, rows.some((row) => row.status === "pending" || row.status === "processing"), 10 * 60_000);
 
   const filtered = Boolean(debouncedQ || status || carrier || from || to);
+  const canBulk = can("bills:review") || can("bills:reaudit") || can("bills:delete");
+  const selection = useSelection([debouncedQ, status, carrier, from, to].join("|"));
 
   async function exportCsv() {
     setExporting(true);
@@ -121,6 +125,11 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
           </>
         }
       />
+      {polling.stalled ? (
+        <Notice tone="warning" action={<Button size="sm" variant="secondary" onClick={polling.resume}>Check again</Button>}>
+          Some invoices are still queued after 10 minutes. The audit worker may be starting or busy.
+        </Notice>
+      ) : null}
       <Card className="overflow-hidden">
         <Toolbar>
           <SearchInput value={q} onChange={setQ} placeholder="Search number, carrier, lane, shipment or ID" className="lg:max-w-sm" />
@@ -140,6 +149,14 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
             <Button variant="ghost" size="sm" icon={<FilterX className="h-3.5 w-3.5" />} onClick={() => { setQ(""); setStatus(""); setCarrier(""); setFrom(""); setTo(""); }}>Clear</Button>
           ) : null}
         </Toolbar>
+        {canBulk ? (
+          <BillBulkActions
+            selected={selection.selected}
+            onClear={selection.clear}
+            onDone={() => void reload()}
+            actions={["approve", "dispute", "reject", "reaudit", "delete"]}
+          />
+        ) : null}
         <DataTable
           columns={columns}
           rows={rows}
@@ -150,6 +167,7 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
           sort={sort}
           onSortChange={setSort}
           rowHref={(row) => href(`invoices/${encodeURIComponent(row.id)}`)}
+          selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected, isSelectable: (row) => row.status !== "processing" } : undefined}
           pagination={data ? { total: data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
           empty={
             filtered ? (

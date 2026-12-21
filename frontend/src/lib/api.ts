@@ -36,6 +36,9 @@ import type {
 
 export const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 
+/** Fired on window after any successful change, so shared counts (the sidebar) can refresh. */
+export const DATA_CHANGED_EVENT = "freightflow:data-changed";
+
 export class ApiError extends Error {
   status: number;
 
@@ -101,9 +104,39 @@ type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
   auth?: boolean;
   tenantId?: string;
+  /** Retry once after a network error or 502/503/504. Defaults to true for GET. */
+  retry?: boolean;
+  timeoutMs?: number;
 };
 
-async function request<T>(path: string, { query, body, auth = true, tenantId, headers, ...init }: RequestOptions = {}): Promise<T> {
+/**
+ * A hosted backend on a free plan sleeps when idle and takes about a minute to
+ * start. The frontend proxy waits up to 120 s for it, so requests give up just
+ * before that, and an idempotent request is retried once if the first attempt
+ * hit the proxy while the server was still starting.
+ */
+const REQUEST_TIMEOUT_MS = 100_000;
+const RETRY_DELAY_MS = 2_000;
+const RETRYABLE_STATUS = new Set([502, 503, 504]);
+const TIMEOUT_MESSAGE = "The server took too long to respond. It may still be starting up; please try again.";
+const UNREACHABLE_MESSAGE = "The server could not be reached. Check your connection and try again.";
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    throw new ApiError(0, controller.signal.aborted ? TIMEOUT_MESSAGE : UNREACHABLE_MESSAGE);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function request<T>(
+  path: string,
+  { query, body, auth = true, tenantId, headers, retry, timeoutMs = REQUEST_TIMEOUT_MS, ...init }: RequestOptions = {},
+): Promise<T> {
   const finalHeaders: Record<string, string> = { Accept: "application/json", ...(headers as Record<string, string> | undefined) };
   if (body !== undefined) finalHeaders["Content-Type"] = "application/json";
   if (auth && currentSession) {
@@ -112,17 +145,31 @@ async function request<T>(path: string, { query, body, auth = true, tenantId, he
   const tenant = tenantId ?? currentSession?.tenantId;
   if (tenant) finalHeaders["X-Tenant-ID"] = tenant;
 
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE}${path}${buildQuery(query)}`, {
-      ...init,
-      headers: finalHeaders,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError(0, "The API could not be reached. Check that the backend is running.");
+  const method = (init.method ?? "GET").toUpperCase();
+  const url = `${API_BASE}${path}${buildQuery(query)}`;
+  const requestInit: RequestInit = { ...init, headers: finalHeaders, body: body === undefined ? undefined : JSON.stringify(body) };
+  const attempts = (retry ?? method === "GET") ? 2 : 1;
+
+  let response: Response | null = null;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      response = await fetchWithTimeout(url, requestInit, timeoutMs);
+      if (attempt < attempts && RETRYABLE_STATUS.has(response.status)) {
+        await new Promise((resolve) => window.setTimeout(resolve, RETRY_DELAY_MS));
+        continue;
+      }
+      break;
+    } catch (error) {
+      // A timeout already waited the full budget; only quick failures are retried.
+      const timedOut = error instanceof ApiError && error.message === TIMEOUT_MESSAGE;
+      if (attempt >= attempts || timedOut) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, RETRY_DELAY_MS));
+    }
   }
 
+  if (response.ok && method !== "GET" && !path.startsWith("/auth/")) {
+    window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+  }
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();
@@ -148,9 +195,19 @@ export type BillQuery = {
   carrier_id?: string;
   date_from?: string;
   date_to?: string;
+  resolved?: boolean;
   sort?: string;
   limit?: number;
   offset?: number;
+};
+
+export type MetricsQuery = { date_from?: string; date_to?: string; carrier_id?: string };
+export type BulkBillAction = "approve" | "dispute" | "reject" | "reaudit" | "delete";
+export type BulkResult = {
+  action: string;
+  succeeded: number;
+  failed: number;
+  items: Array<{ id: string; ok: boolean; error?: string }>;
 };
 
 export const api = {
@@ -159,8 +216,9 @@ export const api = {
   previewScoring: (config: ScoringPolicy) => request<PolicyPreview>("/scoring-policy/preview", { method: "POST", body: config }),
   saveScoring: (config: ScoringPolicy, expected_version: number, reason: string) => request<PolicyVersion>("/scoring-policy", { method: "PUT", body: { config, expected_version, reason } }),
   // Auth
+  // Signing in twice only creates a second session, so a transient failure is retried.
   login: (email: string, password: string) =>
-    request<AuthResponse>("/auth/login", { method: "POST", auth: false, body: { email, password } }),
+    request<AuthResponse>("/auth/login", { method: "POST", auth: false, retry: true, body: { email, password } }),
   signup: (input: SignupInput) => request<AuthResponse>("/auth/signup", { method: "POST", auth: false, body: input }),
   ssoConfig: () => request<SsoConfig>("/auth/oidc/config", { auth: false }),
   ssoExchange: (ticket: string) =>
@@ -169,11 +227,13 @@ export const api = {
   session: () => request<SessionProfile>("/session"),
 
   // Health
+  /** Fire-and-forget request that starts waking a sleeping backend before the visitor signs in. */
+  wake: () => request<unknown>("/health", { auth: false, retry: false }).catch(() => undefined),
   healthDb: () => request<HealthStatus>("/health/db", { auth: false }),
   healthGraph: () => request<HealthStatus>("/health/graph", { auth: false }),
 
   // Metrics
-  metrics: () => request<Metrics>("/metrics"),
+  metrics: (query: MetricsQuery = {}) => request<Metrics>("/metrics", { query }),
 
   // Bills
   bills: (query: BillQuery = {}) => request<Page<BillSummary>>("/freight-bills", { query }),
@@ -192,6 +252,8 @@ export const api = {
       method: "POST",
       body: { reviewer_decision: decision, reviewer_notes: notes || null },
     }),
+  bulkBills: (ids: string[], action: BulkBillAction, notes?: string) =>
+    request<BulkResult>("/freight-bills/bulk", { method: "POST", body: { ids, action, notes: notes || null } }),
   resolveDispute: (id: string, outcome: DisputeOutcome, approvedAmount: number | null, notes: string) =>
     request<Bill>(`/freight-bills/${encodeURIComponent(id)}/resolve-dispute`, {
       method: "POST",
@@ -199,7 +261,7 @@ export const api = {
     }),
 
   // Carriers
-  carriers: (query: { q?: string; status?: string; limit?: number; offset?: number } = {}) =>
+  carriers: (query: { q?: string; status?: string; limit?: number; offset?: number; date_from?: string; date_to?: string } = {}) =>
     request<Page<Carrier>>("/carriers", { query }),
   carrier: (id: string) => request<Carrier>(`/carriers/${encodeURIComponent(id)}`),
   createCarrier: (input: CarrierInput) => request<Carrier>("/carriers", { method: "POST", body: input }),
@@ -208,7 +270,7 @@ export const api = {
   deleteCarrier: (id: string) => request<void>(`/carriers/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // Contracts
-  contracts: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number } = {}) =>
+  contracts: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number; date_from?: string; date_to?: string } = {}) =>
     request<Page<Contract>>("/contracts", { query }),
   contract: (id: string) => request<Contract>(`/contracts/${encodeURIComponent(id)}`),
   createContract: (input: ContractInput) => request<Contract>("/contracts", { method: "POST", body: input }),
@@ -217,7 +279,7 @@ export const api = {
   deleteContract: (id: string) => request<void>(`/contracts/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // Shipments and BOLs
-  shipments: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number } = {}) =>
+  shipments: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number; date_from?: string; date_to?: string } = {}) =>
     request<Page<Shipment>>("/shipments", { query }),
   shipment: (id: string) => request<ShipmentDetail>(`/shipments/${encodeURIComponent(id)}`),
   createShipment: (input: ShipmentInput) => request<ShipmentDetail>("/shipments", { method: "POST", body: input }),
@@ -229,6 +291,9 @@ export const api = {
   updateBol: (id: string, input: Partial<BolInput>) =>
     request<Bol>(`/bols/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
   deleteBol: (id: string) => request<void>(`/bols/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  bulkRecords: (kind: "carriers" | "contracts" | "shipments", ids: string[], action: "delete" | "set_status", status?: string) =>
+    request<BulkResult>(`/${kind}/bulk`, { method: "POST", body: { ids, action, status: status ?? null } }),
 
   // Company and partners
   company: () => request<CompanyProfile | null>("/company"),

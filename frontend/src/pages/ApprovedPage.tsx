@@ -1,4 +1,4 @@
-import { CheckCheck, Download, RefreshCw } from "lucide-react";
+import { CheckCheck, Download, FilterX, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -8,7 +8,10 @@ import { KpiCard } from "../components/ui/KpiCard";
 import { PageHeader } from "../components/ui/PageHeader";
 import { EmptyState } from "../components/ui/States";
 import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { BillBulkActions } from "../features/bulk/BulkActions";
+import { useSelection } from "../lib/useSelection";
 import { api, fetchAllBills } from "../lib/api";
 import { downloadText, toCsv } from "../lib/csv";
 import { formatCompactCurrency, formatCurrency, formatDate, formatDateTime, humanize, todayIso } from "../lib/format";
@@ -20,6 +23,7 @@ const PAGE_SIZE = 50;
 
 export function ApprovedPage() {
   const { showToast } = useToast();
+  const { can } = useAuth();
   const [q, setQ] = useState("");
   const [carrier, setCarrier] = useState("");
   const [from, setFrom] = useState("");
@@ -37,6 +41,9 @@ export function ApprovedPage() {
 
   const query = { status: ["approved"], q: debouncedQ || undefined, carrier_id: carrier || undefined, date_from: from || undefined, date_to: to || undefined, sort };
   const page = useAsync(() => api.bills({ ...query, limit: PAGE_SIZE, offset }), [debouncedQ, carrier, from, to, sort, offset]);
+  const canBulk = can("bills:reaudit") || can("bills:delete");
+  const selection = useSelection([debouncedQ, carrier, from, to].join("|"));
+  const filtered = Boolean(debouncedQ || carrier || from || to);
   const metrics = useAsync(() => api.metrics(), []);
 
   async function exportCsv() {
@@ -98,7 +105,9 @@ export function ApprovedPage() {
           </FilterSelect>
           <FilterDate label="Bill date from" value={from} onChange={setFrom} />
           <FilterDate label="to" value={to} onChange={setTo} />
+          {filtered ? <Button variant="ghost" size="sm" icon={<FilterX className="h-3.5 w-3.5" />} onClick={() => { setQ(""); setCarrier(""); setFrom(""); setTo(""); }}>Clear</Button> : null}
         </Toolbar>
+        {canBulk ? <BillBulkActions selected={selection.selected} onClear={selection.clear} onDone={() => void page.reload()} actions={["reaudit", "delete"]} /> : null}
         <DataTable
           rows={page.data?.items ?? []}
           columns={columns}
@@ -109,6 +118,7 @@ export function ApprovedPage() {
           onSortChange={setSort}
           getRowId={(row) => row.id}
           rowHref={(row) => href(`invoices/${encodeURIComponent(row.id)}`)}
+          selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected } : undefined}
           pagination={page.data ? { total: page.data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
           empty={<EmptyState icon={<CheckCheck className="h-5 w-5" />} title="No approved invoices" description="Invoices appear here once they pass audit or a reviewer approves them." />}
         />

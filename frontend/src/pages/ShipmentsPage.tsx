@@ -1,4 +1,4 @@
-import { Boxes, Plus, X } from "lucide-react";
+import { Boxes, FilterX, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -8,7 +8,9 @@ import { Input, NumberInput, Select, Textarea } from "../components/ui/Input";
 import { Drawer } from "../components/ui/Overlay";
 import { PageHeader } from "../components/ui/PageHeader";
 import { EmptyState } from "../components/ui/States";
-import { FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
+import { RecordBulkActions } from "../features/bulk/BulkActions";
+import { useSelection } from "../lib/useSelection";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
@@ -33,6 +35,8 @@ export function ShipmentsPage({ params }: { params: URLSearchParams }) {
   const [q, setQ] = useState(params.get("q") ?? "");
   const [carrier, setCarrier] = useState(params.get("carrier") ?? "");
   const [status, setStatus] = useState(params.get("status") ?? "");
+  const [from, setFrom] = useState(params.get("from") ?? "");
+  const [to, setTo] = useState(params.get("to") ?? "");
   const [offset, setOffset] = useState(0);
   const [carriers, setCarriers] = useState<Carrier[]>([]);
   const [creating, setCreating] = useState(false);
@@ -41,12 +45,16 @@ export function ShipmentsPage({ params }: { params: URLSearchParams }) {
   useEffect(() => {
     api.carriers({ limit: 500 }).then((page) => setCarriers(page.items)).catch(() => setCarriers([]));
   }, []);
+  const filterKey = [debouncedQ, carrier, status, from, to].join("|");
+  const filtered = Boolean(debouncedQ || carrier || status || from || to);
+  const selection = useSelection(filterKey);
+  const canBulk = can("shipments:write") || can("records:delete");
   useEffect(() => {
     setOffset(0);
-    replaceParams({ q: debouncedQ || undefined, carrier: carrier || undefined, status: status || undefined });
-  }, [debouncedQ, carrier, status]);
+    replaceParams({ q: debouncedQ || undefined, carrier: carrier || undefined, status: status || undefined, from: from || undefined, to: to || undefined });
+  }, [debouncedQ, carrier, status, from, to]);
 
-  const page = useAsync(() => api.shipments({ q: debouncedQ || undefined, carrier_id: carrier || undefined, status: status || undefined, limit: PAGE_SIZE, offset }), [debouncedQ, carrier, status, offset]);
+  const page = useAsync(() => api.shipments({ q: debouncedQ || undefined, carrier_id: carrier || undefined, status: status || undefined, date_from: from || undefined, date_to: to || undefined, limit: PAGE_SIZE, offset }), [filterKey, offset]);
 
   const columns: Column<Shipment>[] = [
     { key: "id", header: "Shipment", render: (row) => <div><p className="font-semibold">{row.id}</p><p className="text-xs text-slate-500 dark:text-zinc-400">{row.carrier_name}</p></div> },
@@ -77,7 +85,25 @@ export function ShipmentsPage({ params }: { params: URLSearchParams }) {
             <option value="">All statuses</option>
             {SHIPMENT_STATUSES.map((item) => <option key={item} value={item}>{humanize(item)}</option>)}
           </FilterSelect>
+          <FilterDate label="Shipped from" value={from} onChange={setFrom} />
+          <FilterDate label="To" value={to} onChange={setTo} />
+          {filtered ? <Button variant="ghost" size="sm" icon={<FilterX className="h-3.5 w-3.5" />} onClick={() => { setQ(""); setCarrier(""); setStatus(""); setFrom(""); setTo(""); }}>Clear</Button> : null}
         </Toolbar>
+        {canBulk ? (
+          <RecordBulkActions
+            kind="shipments"
+            noun="shipments"
+            selected={selection.selected}
+            onClear={selection.clear}
+            onDone={() => void page.reload()}
+            statusPermission="shipments:write"
+            statuses={[
+              { status: "in_transit", label: "In transit", done: "marked in transit" },
+              { status: "delivered", label: "Delivered", done: "marked delivered" },
+              { status: "cancelled", label: "Mark cancelled", done: "marked cancelled" },
+            ]}
+          />
+        ) : null}
         <DataTable
           rows={page.data?.items ?? []}
           columns={columns}
@@ -86,6 +112,7 @@ export function ShipmentsPage({ params }: { params: URLSearchParams }) {
           onRetry={page.reload}
           getRowId={(row) => row.id}
           rowHref={(row) => href(`shipments/${encodeURIComponent(row.id)}`)}
+          selection={canBulk ? { selected: selection.selected, onChange: selection.setSelected } : undefined}
           pagination={page.data ? { total: page.data.total, limit: PAGE_SIZE, offset, onChange: setOffset } : undefined}
           empty={
             <EmptyState

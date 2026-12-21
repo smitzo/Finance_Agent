@@ -44,15 +44,57 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
   return { data, error, loading, reload, setData };
 }
 
-/** Poll `fn` every `ms` while `active` is true. */
-export function usePolling(fn: () => void, ms: number, active: boolean) {
+export type PollingState = {
+  /** True once polling stopped after `maxMs` while still active. */
+  stalled: boolean;
+  /** Poll now and start a new `maxMs` window. */
+  resume: () => void;
+};
+
+/**
+ * Poll `fn` every `ms` while `active` is true. Ticks are skipped while the tab
+ * is hidden (an idle tab should not keep a free-plan backend awake) and one
+ * runs as soon as it is visible again. With `maxMs`, polling stops after that
+ * long and reports `stalled` until `resume()` or until `active` turns false.
+ */
+export function usePolling(fn: () => void, ms: number, active: boolean, maxMs?: number): PollingState {
   const fnRef = useRef(fn);
   fnRef.current = fn;
+  const [stalled, setStalled] = useState(false);
+  const [round, setRound] = useState(0);
+
   useEffect(() => {
-    if (!active) return undefined;
-    const handle = window.setInterval(() => fnRef.current(), ms);
-    return () => window.clearInterval(handle);
-  }, [ms, active]);
+    if (!active) setStalled(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!active || stalled) return undefined;
+    const started = Date.now();
+    const tick = () => {
+      if (maxMs !== undefined && Date.now() - started >= maxMs) {
+        setStalled(true);
+        return;
+      }
+      if (document.visibilityState === "visible") fnRef.current();
+    };
+    const handle = window.setInterval(tick, ms);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(handle);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [ms, active, stalled, round, maxMs]);
+
+  const resume = useCallback(() => {
+    setStalled(false);
+    setRound((value) => value + 1);
+    fnRef.current();
+  }, []);
+
+  return { stalled, resume };
 }
 
 export function useDebounced<T>(value: T, ms = 300): T {

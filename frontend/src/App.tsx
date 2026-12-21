@@ -1,27 +1,29 @@
 import { ShieldX } from "lucide-react";
-import { useEffect, type ReactElement } from "react";
+import { Suspense, lazy, useEffect, type ReactElement } from "react";
 import { Card } from "./components/ui/Card";
-import { EmptyState } from "./components/ui/States";
+import { EmptyState, LoadingBlock } from "./components/ui/States";
 import { useAuth } from "./context/AuthContext";
 import { AuthScreen } from "./features/auth/AuthScreen";
 import { AppLayout } from "./layout/AppLayout";
 import type { Permission } from "./lib/permissions";
 import { href, useRoute } from "./lib/router";
-import { AnalyticsPage } from "./pages/AnalyticsPage";
-import { ApprovedPage } from "./pages/ApprovedPage";
-import { CarriersPage } from "./pages/CarriersPage";
-import { ContractsPage } from "./pages/ContractsPage";
-import { DemoPage } from "./pages/DemoPage";
-import { DisputesPage } from "./pages/DisputesPage";
-import { ExceptionsPage } from "./pages/ExceptionsPage";
-import { IntakePage } from "./pages/IntakePage";
-import { InvoiceDetailPage } from "./pages/InvoiceDetailPage";
-import { InvoicesPage } from "./pages/InvoicesPage";
-import { OverviewPage } from "./pages/OverviewPage";
-import { SettingsPage } from "./pages/SettingsPage";
-import { ShipmentDetailPage } from "./pages/ShipmentDetailPage";
-import { ShipmentsPage } from "./pages/ShipmentsPage";
-import { TeamPage } from "./pages/TeamPage";
+
+// Pages load on first visit, so the signed-out landing page downloads only what it shows.
+const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((m) => ({ default: m.AnalyticsPage })));
+const ApprovedPage = lazy(() => import("./pages/ApprovedPage").then((m) => ({ default: m.ApprovedPage })));
+const CarriersPage = lazy(() => import("./pages/CarriersPage").then((m) => ({ default: m.CarriersPage })));
+const ContractsPage = lazy(() => import("./pages/ContractsPage").then((m) => ({ default: m.ContractsPage })));
+const DemoPage = lazy(() => import("./pages/DemoPage").then((m) => ({ default: m.DemoPage })));
+const DisputesPage = lazy(() => import("./pages/DisputesPage").then((m) => ({ default: m.DisputesPage })));
+const ExceptionsPage = lazy(() => import("./pages/ExceptionsPage").then((m) => ({ default: m.ExceptionsPage })));
+const IntakePage = lazy(() => import("./pages/IntakePage").then((m) => ({ default: m.IntakePage })));
+const InvoiceDetailPage = lazy(() => import("./pages/InvoiceDetailPage").then((m) => ({ default: m.InvoiceDetailPage })));
+const InvoicesPage = lazy(() => import("./pages/InvoicesPage").then((m) => ({ default: m.InvoicesPage })));
+const OverviewPage = lazy(() => import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const ShipmentDetailPage = lazy(() => import("./pages/ShipmentDetailPage").then((m) => ({ default: m.ShipmentDetailPage })));
+const ShipmentsPage = lazy(() => import("./pages/ShipmentsPage").then((m) => ({ default: m.ShipmentsPage })));
+const TeamPage = lazy(() => import("./pages/TeamPage").then((m) => ({ default: m.TeamPage })));
 
 const titles: Record<string, string> = {
   overview: "Overview",
@@ -58,7 +60,11 @@ export function App() {
   }, [route.demo, section, session]);
 
   if (route.demo) {
-    return <DemoPage standalone onBack={() => (window.location.hash = session ? href("overview") : "")} />;
+    return (
+      <Suspense fallback={<div className="min-h-screen bg-[#07110f]" aria-busy="true" />}>
+        <DemoPage standalone onBack={() => (window.location.hash = session ? href("overview") : "")} />
+      </Suspense>
+    );
   }
 
   if (!session) {
@@ -118,7 +124,7 @@ export function App() {
   return (
     <AppLayout active={titles[section] ? section : "overview"}>
       <div key={`${section}/${id ?? ""}`} className="grid gap-6">
-        {page}
+        <Suspense fallback={<Card><LoadingBlock rows={8} /></Card>}>{page}</Suspense>
       </div>
     </AppLayout>
   );
