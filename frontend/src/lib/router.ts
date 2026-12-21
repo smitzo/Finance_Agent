@@ -4,18 +4,13 @@ export type Route = {
   /** Path segments without the leading "#/" e.g. ["invoices", "FB-1"]. */
   segments: string[];
   params: URLSearchParams;
-  /** True for the public browser-only demo (#demo). */
-  demo: boolean;
 };
 
 function parse(hash: string): Route {
-  if (hash === "#demo" || hash === "#/demo") {
-    return { segments: ["demo"], params: new URLSearchParams(), demo: true };
-  }
   const raw = hash.replace(/^#\/?/, "");
   const [path, query = ""] = raw.split("?");
   const segments = path.split("/").filter(Boolean).map((part) => decodeURIComponent(part));
-  return { segments, params: new URLSearchParams(query), demo: false };
+  return { segments, params: new URLSearchParams(query) };
 }
 
 export function useRoute(): Route {

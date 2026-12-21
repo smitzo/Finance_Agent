@@ -24,6 +24,6 @@ Create a workspace from the landing page, or use the demo login (email `demo`, p
 - Approved: payable register with dispute outcomes
 - Carriers, contracts (lane rate cards) and shipments (with BOLs)
 - Analytics, team management (viewer, user, manager, workspace admin) and workspace settings, including the SSO policy
-- Browser-only interactive demo (`#demo`)
+- Landing page with an in-browser interactive demo in its How it works section
 
 Actions follow the signed-in role. Every screen supports light and dark themes and phone widths.

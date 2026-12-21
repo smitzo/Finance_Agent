@@ -13,7 +13,6 @@ const AnalyticsPage = lazy(() => import("./pages/AnalyticsPage").then((m) => ({ 
 const ApprovedPage = lazy(() => import("./pages/ApprovedPage").then((m) => ({ default: m.ApprovedPage })));
 const CarriersPage = lazy(() => import("./pages/CarriersPage").then((m) => ({ default: m.CarriersPage })));
 const ContractsPage = lazy(() => import("./pages/ContractsPage").then((m) => ({ default: m.ContractsPage })));
-const DemoPage = lazy(() => import("./pages/DemoPage").then((m) => ({ default: m.DemoPage })));
 const DisputesPage = lazy(() => import("./pages/DisputesPage").then((m) => ({ default: m.DisputesPage })));
 const ExceptionsPage = lazy(() => import("./pages/ExceptionsPage").then((m) => ({ default: m.ExceptionsPage })));
 const IntakePage = lazy(() => import("./pages/IntakePage").then((m) => ({ default: m.IntakePage })));
@@ -38,13 +37,12 @@ const titles: Record<string, string> = {
   analytics: "Analytics",
   team: "Team",
   settings: "Settings",
-  walkthrough: "Interactive demo",
 };
 
 function Forbidden() {
   return (
     <Card>
-      <EmptyState icon={<ShieldX className="h-5 w-5" />} title="You do not have access to this page" description="Ask a workspace admin to change your role." action={<a className="text-sm font-semibold text-emerald-700 dark:text-[#d8ff5f]" href={href("overview")}>Back to overview</a>} />
+      <EmptyState icon={<ShieldX className="h-5 w-5" />} title="You do not have access to this page" description="Ask a workspace admin to change your role." action={<a className="text-sm font-semibold text-emerald-700 dark:text-accent" href={href("overview")}>Back to overview</a>} />
     </Card>
   );
 }
@@ -55,17 +53,9 @@ export function App() {
   const [section = "overview", id] = route.segments;
 
   useEffect(() => {
-    const title = route.demo ? "Interactive demo" : session ? titles[section] ?? "FreightFlow" : "Freight audit control tower";
-    document.title = `${title} | FreightFlow AI`;
-  }, [route.demo, section, session]);
-
-  if (route.demo) {
-    return (
-      <Suspense fallback={<div className="min-h-screen bg-[#07110f]" aria-busy="true" />}>
-        <DemoPage standalone onBack={() => (window.location.hash = session ? href("overview") : "")} />
-      </Suspense>
-    );
-  }
+    const title = session ? titles[section] ?? "FreightFlow" : "Freight invoice audit";
+    document.title = `${title} | FreightFlow`;
+  }, [section, session]);
 
   if (!session) {
     return (
@@ -113,9 +103,6 @@ export function App() {
       break;
     case "settings":
       page = <SettingsPage params={route.params} />;
-      break;
-    case "walkthrough":
-      page = <DemoPage />;
       break;
     default:
       page = <OverviewPage />;

@@ -19,7 +19,7 @@ This file is the compact context cache for the current productization pass. Upda
 - Emit JSON logs with request correlation IDs and freight-bill IDs.
 - Build a complete, intuitive SaaS landing and operations dashboard.
 - Replace the existing README with an accurate end-to-end operator guide.
-- Provide a transparently simulated, frontend-only product walkthrough for static hosting without backend infrastructure.
+- Provide a transparently simulated, in-browser audit demo on the landing page that works without backend infrastructure.
 
 ## Architecture decisions
 
