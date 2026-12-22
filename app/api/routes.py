@@ -15,12 +15,14 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dates import bill_date, date_param, date_range
+from app.api.bill_filters import BillFilters
+from app.api.dates import bill_date, date_param
 from app.auth import (
     AuthenticatedUser,
     current_tenant,
@@ -35,6 +37,7 @@ from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
 from app.observability import current_correlation_id
 from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workflow
 from app.services.admin_data_service import clear_all_data
+from app.services.bill_export import LAYOUTS, stream_bills_csv
 from app.services.bill_views import bill_detail, bill_summary
 from app.services.checkpoint_cleanup import forget_threads
 from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
@@ -66,16 +69,6 @@ EDITABLE_STATUSES = {
     FreightBillStatus.disputed,
     FreightBillStatus.rejected,
     FreightBillStatus.failed,
-}
-SORTS = {
-    "created_at": FreightBill.created_at,
-    "updated_at": FreightBill.updated_at,
-    "bill_date": FreightBill.bill_date,
-    "bill_number": FreightBill.bill_number,
-    "total_amount": FreightBill.total_amount,
-    "confidence_score": FreightBill.confidence_score,
-    "risk_score": FreightBill.risk_score,
-    "carrier_name": FreightBill.carrier_name,
 }
 
 
@@ -500,55 +493,36 @@ async def ingest_freight_bill(
 
 @router.get("/freight-bills")
 async def list_freight_bills(
-    status: str | None = Query(None, description="Comma-separated statuses"),
-    q: str | None = Query(None, max_length=100),
-    carrier_id: str | None = None,
-    shipment_reference: str | None = None,
-    date_from: str | None = Query(None, description="Bill date from (inclusive)"),
-    date_to: str | None = Query(None, description="Bill date to (inclusive)"),
-    resolved: bool | None = Query(None, description="Only bills whose dispute was resolved (true) or not (false)"),
-    sort: str = "-created_at",
+    filters: BillFilters = Depends(),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> dict:
-    conditions = [FreightBill.tenant_id == tenant_id]
-    if status:
-        try:
-            statuses = [FreightBillStatus(s.strip()) for s in status.split(",") if s.strip()]
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=f"Unknown status in '{status}'") from exc
-        if statuses:
-            conditions.append(FreightBill.status.in_(statuses))
-    if q:
-        like = f"%{q.strip()}%"
-        conditions.append(or_(
-            FreightBill.id.ilike(like),
-            FreightBill.bill_number.ilike(like),
-            FreightBill.carrier_name.ilike(like),
-            FreightBill.shipment_reference.ilike(like),
-            FreightBill.lane.ilike(like),
-        ))
-    if carrier_id:
-        conditions.append(FreightBill.carrier_id == carrier_id)
-    if shipment_reference:
-        conditions.append(FreightBill.shipment_reference == shipment_reference)
-    if resolved is not None:
-        conditions.append(FreightBill.resolution.is_not(None) if resolved else FreightBill.resolution.is_(None))
-    conditions += date_range(FreightBill.bill_date, date_from, date_to, named=False)
-
-    key = sort.lstrip("-+ ")
-    if key not in SORTS:
-        raise HTTPException(status_code=422, detail=f"sort must be one of {sorted(SORTS)} (prefix '-' for descending)")
-    column = SORTS[key]
-    order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
-
-    total = (await db.execute(select(func.count()).select_from(FreightBill).where(*conditions))).scalar_one()
+    where = filters.where(tenant_id)
+    total = (await db.execute(select(func.count()).select_from(FreightBill).where(*where))).scalar_one()
     rows = (await db.execute(
-        select(FreightBill).where(*conditions).order_by(order, FreightBill.created_at.asc(), FreightBill.id.asc()).limit(limit).offset(offset)
+        select(FreightBill).where(*where).order_by(*filters.order_by).limit(limit).offset(offset)
     )).scalars().all()
     return {"items": [bill_summary(fb) for fb in rows], "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/freight-bills/export.csv", response_class=StreamingResponse)
+async def export_freight_bills(
+    layout: Literal["invoices", "payment"] = "invoices",
+    filters: BillFilters = Depends(),
+    tenant_id: str = Depends(current_tenant),
+) -> StreamingResponse:
+    """Every bill matching the list filters as CSV, streamed (no row limit)."""
+    from app.db.session import AsyncSessionLocal
+
+    chosen = LAYOUTS[layout]
+    filename = f"{chosen.filename}-{datetime.utcnow().date().isoformat()}.csv"
+    return StreamingResponse(
+        stream_bills_csv(AsyncSessionLocal, chosen, filters.where(tenant_id), filters.order_by),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"},
+    )
 
 
 async def _tenant_bill(db: AsyncSession, tenant_id: str, bill_id: str) -> FreightBill:

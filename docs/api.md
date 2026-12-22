@@ -40,6 +40,7 @@ Requests are rate limited per client (`429` with `Retry-After`; health checks ar
 | `GET/POST` `PATCH/DELETE` | `/users`, `/users/{id}` | Team members and roles (admin) |
 | `POST` | `/freight-bills` | Ingest one bill or an array (at most 500) and queue work |
 | `GET` | `/freight-bills` | Filter by `status` (comma list), `q`, `carrier_id`, `shipment_reference`, `date_from`, `date_to`; `sort` such as `-created_at` |
+| `GET` | `/freight-bills/export.csv` | Every bill matching the same filters as CSV, streamed with no row limit; `layout=invoices` (default) or `payment` (approved-for-payment file with how and when each bill was approved) |
 | `GET/PATCH/DELETE` | `/freight-bills/{id}` | Read full evidence; correct a held, rejected or failed bill (re-audits it); delete |
 | `POST` | `/freight-bills/{id}/reaudit` | Run a fresh audit |
 | `POST` | `/review/{id}` | Submit `approve`, `dispute`, or `reject` (`409` if already decided) |

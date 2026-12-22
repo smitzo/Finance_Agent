@@ -70,7 +70,10 @@ export function toCsv(headers: string[], rows: unknown[][]): string {
 }
 
 export function downloadText(filename: string, text: string, type = "text/csv;charset=utf-8") {
-  const blob = new Blob([text], { type });
+  downloadBlob(filename, new Blob([text], { type }));
+}
+
+export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

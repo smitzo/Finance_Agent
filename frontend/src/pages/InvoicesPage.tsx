@@ -11,8 +11,8 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { IssueSummary } from "../features/bills/Findings";
 import { BillBulkActions } from "../features/bulk/BulkActions";
-import { api, fetchAllBills } from "../lib/api";
-import { downloadText, toCsv } from "../lib/csv";
+import { api } from "../lib/api";
+import { downloadBlob } from "../lib/csv";
 import { formatCurrency, formatDate, formatPercent, todayIso } from "../lib/format";
 import { href, replaceParams } from "../lib/router";
 import { useAsync, useDebounced, usePolling } from "../lib/useAsync";
@@ -74,13 +74,8 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
   async function exportCsv() {
     setExporting(true);
     try {
-      const all = await fetchAllBills(query);
-      const csv = toCsv(
-        ["id", "bill_number", "bill_date", "carrier_id", "carrier_name", "shipment_reference", "lane", "total_amount", "approved_amount", "status", "decision", "confidence_score", "top_issue"],
-        all.map((bill) => [bill.id, bill.bill_number, bill.bill_date, bill.carrier_id, bill.carrier_name, bill.shipment_reference, bill.lane, bill.total_amount, bill.approved_amount, bill.status, bill.decision, bill.confidence_score, bill.issues[0]?.code ?? ""]),
-      );
-      downloadText(`invoices-${todayIso()}.csv`, csv);
-      showToast(`Exported ${all.length} invoices.`, "success");
+      downloadBlob(`invoices-${todayIso()}.csv`, await api.exportBills(query, "invoices"));
+      showToast("Downloaded every matching invoice.", "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Export failed.", "error");
     } finally {

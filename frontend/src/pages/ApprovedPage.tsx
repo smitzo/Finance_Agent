@@ -12,8 +12,8 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { BillBulkActions } from "../features/bulk/BulkActions";
 import { useSelection } from "../lib/useSelection";
-import { api, fetchAllBills } from "../lib/api";
-import { downloadText, toCsv } from "../lib/csv";
+import { api } from "../lib/api";
+import { downloadBlob } from "../lib/csv";
 import { formatCompactCurrency, formatCurrency, formatDate, formatDateTime, humanize, todayIso } from "../lib/format";
 import { href } from "../lib/router";
 import { useAsync, useDebounced } from "../lib/useAsync";
@@ -47,15 +47,10 @@ export function ApprovedPage() {
   async function exportCsv() {
     setExporting(true);
     try {
-      const rows = await fetchAllBills(query);
-      const csv = toCsv(
-        ["invoice_id", "bill_number", "bill_date", "carrier_id", "carrier_name", "lane", "shipment_reference", "invoice_total", "approved_amount", "approval", "reviewed_by", "approved_at"],
-        rows.map((row) => [row.id, row.bill_number, row.bill_date, row.carrier_id, row.carrier_name, row.lane, row.shipment_reference, row.total_amount, row.approved_amount ?? row.total_amount, row.resolution ? `dispute_${row.resolution}` : row.reviewed_by ? "reviewer" : "automatic", row.reviewed_by, row.updated_at]),
-      );
-      downloadText(`approved-for-payment-${todayIso()}.csv`, csv);
-      showToast(`Exported ${rows.length} approved invoices.`, "success");
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : "Export failed.", "error");
+      downloadBlob(`approved-for-payment-${todayIso()}.csv`, await api.exportBills(query, "payment"));
+      showToast("Downloaded every approved invoice that matches the filters.", "success");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Export failed.", "error");
     } finally {
       setExporting(false);
     }

@@ -108,6 +108,8 @@ type RequestOptions = Omit<RequestInit, "body"> & {
   /** Retry once after a network error or 502/503/504. Defaults to true for GET. */
   retry?: boolean;
   timeoutMs?: number;
+  /** Return the body as a Blob (file downloads) instead of parsed JSON. */
+  responseType?: "json" | "blob";
 };
 
 /**
@@ -136,7 +138,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
 
 async function request<T>(
   path: string,
-  { query, body, auth = true, tenantId, headers, retry, timeoutMs = REQUEST_TIMEOUT_MS, ...init }: RequestOptions = {},
+  { query, body, auth = true, tenantId, headers, retry, timeoutMs = REQUEST_TIMEOUT_MS, responseType = "json", ...init }: RequestOptions = {},
 ): Promise<T> {
   const finalHeaders: Record<string, string> = { Accept: "application/json", ...(headers as Record<string, string> | undefined) };
   if (body !== undefined) finalHeaders["Content-Type"] = "application/json";
@@ -172,6 +174,7 @@ async function request<T>(
     window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
   }
   if (response.status === 204) return undefined as T;
+  if (responseType === "blob" && response.ok) return (await response.blob()) as T;
 
   const text = await response.text();
   let parsed: unknown = text;
@@ -238,6 +241,9 @@ export const api = {
 
   // Bills
   bills: (query: BillQuery = {}) => request<Page<BillSummary>>("/freight-bills", { query }),
+  /** Every bill matching the filters as CSV, streamed by the API (no row limit). */
+  exportBills: (query: BillQuery, layout: "invoices" | "payment" = "invoices") =>
+    request<Blob>("/freight-bills/export.csv", { query: { ...query, layout }, responseType: "blob", headers: { Accept: "text/csv" } }),
   bill: (id: string) => request<Bill>(`/freight-bills/${encodeURIComponent(id)}`),
   audit: (id: string) => request<AuditEvent[]>(`/freight-bills/${encodeURIComponent(id)}/audit`),
   createBill: (bill: BillInput) =>
@@ -320,15 +326,3 @@ export const api = {
 };
 
 /** Fetch every page of a paged bill query (used by CSV export). */
-export async function fetchAllBills(query: BillQuery, max = 5000): Promise<BillSummary[]> {
-  const pageSize = 500;
-  const all: BillSummary[] = [];
-  let offset = 0;
-  while (offset < max) {
-    const page = await api.bills({ ...query, limit: pageSize, offset });
-    all.push(...page.items);
-    offset += page.items.length;
-    if (!page.items.length || offset >= page.total) break;
-  }
-  return all;
-}
