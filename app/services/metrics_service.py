@@ -75,6 +75,7 @@ async def get_metrics(
     tenant_id = normalize_tenant_id(tenant_id)
     scope = and_(*_filters(tenant_id, date_from, date_to, carrier_id))
     held = FreightBill.status.in_(HELD_STATUSES)
+    awaiting_review = FreightBill.status == FreightBillStatus.awaiting_review
 
     totals = (await db.execute(select(
         func.count(),
@@ -91,28 +92,25 @@ async def get_metrics(
         func.sum(case((FreightBill.decision == "auto_approve", 1), else_=0)),
         func.sum(case((FreightBill.status.in_(IN_FLIGHT_STATUSES), 0), else_=1)),
         func.avg(func.extract("epoch", FreightBill.processing_completed_at - FreightBill.processing_started_at)),
+        func.count().filter(awaiting_review),
+        func.min(func.coalesce(FreightBill.processing_completed_at, FreightBill.created_at)).filter(awaiting_review),
     ).where(scope))).one()
     (total, avg_conf, billed, approved, held_value, disputed_value, recovered, rejected_value,
-     auto_approved, finished, avg_processing) = totals
+     auto_approved, finished, avg_processing, backlog, oldest) = totals
 
-    by_status = {
-        (status.value if status else "unknown"): count
-        for status, count in (await db.execute(
-            select(FreightBill.status, func.count()).where(scope).group_by(FreightBill.status)
-        )).all()
-    }
-    by_decision = {
-        decision: count
-        for decision, count in (await db.execute(
-            select(FreightBill.decision, func.count())
-            .where(scope, FreightBill.decision.is_not(None)).group_by(FreightBill.decision)
-        )).all()
-    }
+    # Status and decision counts in one pass: GROUPING(status) = 1 marks the decision rows.
+    by_status: dict[str, int] = {}
+    by_decision: dict[str, int] = {}
+    for status, decision, decision_row, count in (await db.execute(
+        select(FreightBill.status, FreightBill.decision, func.grouping(FreightBill.status), func.count())
+        .where(scope)
+        .group_by(func.grouping_sets(FreightBill.status, FreightBill.decision))
+    )).all():
+        if not decision_row:
+            by_status[status.value if status else "unknown"] = count
+        elif decision is not None:
+            by_decision[decision] = count
 
-    backlog, oldest = (await db.execute(select(
-        func.count(),
-        func.min(func.coalesce(FreightBill.processing_completed_at, FreightBill.created_at)),
-    ).where(scope, FreightBill.status == FreightBillStatus.awaiting_review))).one()
     now = datetime.utcnow()
     oldest_hours = round((now - oldest).total_seconds() / 3600, 1) if oldest else None
 
@@ -157,7 +155,7 @@ async def get_metrics(
     monthly = [
         {"month": m, "bills": n, "billed_value": _money(value), "approved_value": _money(approved_m),
          "held": int(h or 0), "recovered_value": _money(recovered_m)}
-        for m, n, value, approved_m, h, recovered_m in (await db.execute(
+        for m, n, value, approved_m, h, recovered_m in reversed((await db.execute(
             select(
                 month,
                 func.count(),
@@ -168,11 +166,10 @@ async def get_metrics(
                 func.sum(case((held, 1), else_=0)),
                 func.coalesce(func.sum(_RECOVERED), 0),
             )
-            .where(scope, FreightBill.bill_date.is_not(None))
-            .group_by(month).order_by(month)
-        )).all()
-        if m
-    ][-24:]
+            .where(scope, FreightBill.bill_date.is_not(None), month != "")
+            .group_by(month).order_by(month.desc()).limit(24)  # the latest 24 months, oldest first
+        )).all())
+    ]
 
     lanes = [
         {"lane": lane, "bills": n, "billed_value": _money(value), "held": int(h or 0)}

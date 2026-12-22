@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import carrier_name_key, normalize_bill_number
@@ -52,7 +52,12 @@ async def carrier_identity(
 
 
 def normalized_bill_number_column():
-    return func.regexp_replace(func.upper(FreightBill.bill_number), "[^A-Z0-9]", "", "g")
+    """Bill number without case or punctuation, written exactly as the expression index
+    ``ix_freight_bills_tenant_bill_number_norm`` (inline constants, not bind parameters,
+    so the planner can match it)."""
+    return func.regexp_replace(
+        func.upper(FreightBill.bill_number), literal_column("'[^A-Z0-9]'"), literal_column("''"), literal_column("'g'"),
+    )
 
 
 async def find_duplicate_bills(

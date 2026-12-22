@@ -232,12 +232,14 @@ class FreightBill(Base):
         UniqueConstraint("tenant_id", "workflow_type", "idempotency_key", name="uq_freight_bills_tenant_workflow_idempotency"),
         Index("ix_freight_bills_tenant_status_created", "tenant_id", "status", "created_at"),
         Index("ix_freight_bills_tenant_workflow_status", "tenant_id", "workflow_type", "status"),
-        Index("ix_freight_bills_tenant_shipment", "tenant_id", "shipment_reference"),
         Index("ix_freight_bills_tenant_shipment_created", "tenant_id", "shipment_reference", "created_at"),
+        # Duplicate lookups; must match app.services.duplicates.normalized_bill_number_column.
+        Index("ix_freight_bills_tenant_bill_number_norm", "tenant_id",
+              text("regexp_replace(upper(bill_number), '[^A-Z0-9]', '', 'g')")),
     )
 
     id = Column(String, nullable=False)
-    tenant_id = Column(String(64), nullable=False, default="default", server_default="default", index=True)
+    tenant_id = Column(String(64), nullable=False, default="default", server_default="default")
     workflow_type = Column(String(50), nullable=False, default=FREIGHT_AUDIT, server_default=FREIGHT_AUDIT)
     idempotency_key = Column(String(100), nullable=True)
     carrier_id = Column(String, nullable=True)

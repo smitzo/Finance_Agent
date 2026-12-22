@@ -179,3 +179,21 @@ async def test_backfill_stores_recorded_matches_once_per_number(tenant):
     assert stored.evidence["carrier_match"]["backfilled"] is True
     for bill_id in (later_copy, in_flight, gone):
         assert (await _row(tenant_id, bill_id)).carrier_id is None
+
+
+@pytest.mark.asyncio
+async def test_duplicate_lookup_can_use_the_normalized_number_index(tenant):
+    from sqlalchemy.dialects import postgresql
+
+    from app.db.session import AsyncSessionLocal
+    from app.models.db_models import FreightBill
+    from app.services.duplicates import normalized_bill_number_column
+
+    tenant_id, _scope = tenant
+    statement = select(FreightBill.id).where(
+        FreightBill.tenant_id == tenant_id, normalized_bill_number_column() == "INV77",
+    ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("SET LOCAL enable_seqscan = off"))
+        plan = "\n".join((await db.execute(text(f"EXPLAIN {statement}"))).scalars())
+    assert "ix_freight_bills_tenant_bill_number_norm" in plan
