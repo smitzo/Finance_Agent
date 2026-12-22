@@ -4,13 +4,22 @@ This directory explains the product from business behavior down to runtime imple
 
 ## Reading paths
 
-### Product and operations
+### Setup and operation
+
+1. [Development](development.md)
+2. [Configuration](configuration.md)
+3. [API](api.md)
+4. [Deployment](deployment.md)
+5. [Operations](operations.md)
+
+### Product
 
 1. [Project overview](project-overview.md)
 2. [Functional and technical flows](flows.md)
-3. [Landing-page interactive demo](frontend-only-demo.md)
-4. [Demo scenario catalogue](demo-scenarios.md)
-5. [Frequently asked questions](faq.md)
+3. [Scoring policy](scoring-policy.md)
+4. [Landing-page interactive demo](frontend-only-demo.md)
+5. [Demo scenario catalogue](demo-scenarios.md)
+6. [Frequently asked questions](faq.md)
 
 ### Architecture and engineering
 
@@ -24,7 +33,7 @@ This directory explains the product from business behavior down to runtime imple
 ## Documentation contract
 
 - The code and migrations are the executable source of truth.
-- The root [README](../readme.md) is the setup and operator entry point.
+- The root [README](../readme.md) introduces the product and the quick start; details belong here.
 - These documents describe the current implementation unless a section is explicitly labelled as a future improvement.
 - Mermaid diagrams are stored inline so they render on GitHub and remain reviewable as text.
 - Demo records are synthetic and use `DEMO-` or `CAR-DEMO` identifiers.

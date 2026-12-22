@@ -16,4 +16,4 @@ The original single-file architecture guide has been split into focused document
 - [Frontend-only product demonstration](frontend-only-demo.md)
 - [Demo scenario catalogue](demo-scenarios.md)
 
-Use the root [`readme.md`](../readme.md) for installation, local operation, configuration, and verification commands.
+Use the root [`readme.md`](../readme.md) for the quick start, and the [development](development.md), [configuration](configuration.md) and [operations](operations.md) guides for the details.

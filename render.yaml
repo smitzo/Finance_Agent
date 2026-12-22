@@ -2,7 +2,7 @@
 # service, plus a free Key Value (Redis) queue. PostgreSQL is external (Neon):
 # paste its direct connection string as DATABASE_URL when creating the
 # Blueprint. The Vercel frontend reaches this service through the /api rewrite
-# in vercel.json. See "Deploy: Vercel, Render and Neon" in readme.md.
+# in vercel.json. See docs/deployment.md.
 services:
   - type: web
     name: freightflow-api
@@ -66,6 +66,11 @@ services:
       # Optional: fuzzy carrier names, contract overlaps and explanations.
       - key: OPENAI_API_KEY
         sync: false
+      # An external pinger keeps this service awake. Sweeping for lost queue
+      # messages every minute would then keep the Neon compute awake all month
+      # (past the free 100 CU-hours); every 30 minutes lets it scale to zero.
+      - key: QUEUE_RECOVERY_INTERVAL_SECONDS
+        value: "1800"
       - key: LOG_LEVEL
         value: INFO
 

@@ -1,5 +1,5 @@
 # Top-level runtime dependencies. requirements.lock pins the full resolved set
-# that images and CI install; regenerate it after changing this file (see README).
+# that images and CI install; regenerate it after changing this file (see docs/development.md).
 fastapi==0.115.5
 uvicorn[standard]==0.32.1
 sqlalchemy[asyncio]==2.0.36

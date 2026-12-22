@@ -93,9 +93,10 @@ This degraded behavior is intentional and should be visible when interpreting de
 
 ## Cleanup
 
+The shared demo login cannot remove its data (`403`). In your own workspace, sign in as a workspace admin (see [API](api.md#sign-in)) and run:
+
 ```bash
-curl -u demo:demo -X DELETE \
-  -H 'X-Tenant-ID: demo' \
+curl -H "Authorization: Bearer $TOKEN" -X DELETE \
   http://localhost:8000/admin/demo
 ```
 
