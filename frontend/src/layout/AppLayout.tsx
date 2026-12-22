@@ -93,10 +93,10 @@ function useSystemHealth(): Health {
 }
 
 const healthCopy: Record<Health, { label: string; dot: string; text: string }> = {
-  ok: { label: "All systems connected", dot: "bg-emerald-400", text: "Database and evidence graph respond." },
-  degraded: { label: "Graph unavailable", dot: "bg-amber-400", text: "Audits continue from the database; graph anomalies are skipped." },
-  down: { label: "API unreachable", dot: "bg-rose-400", text: "The database health check is failing." },
-  unknown: { label: "Checking systems", dot: "bg-slate-400", text: "Contacting the API…" },
+  ok: { label: "Audits running", dot: "bg-emerald-400", text: "Every check runs as invoices arrive." },
+  degraded: { label: "Audits running", dot: "bg-amber-400", text: "Every invoice check runs; cross-shipment pattern checks are paused." },
+  down: { label: "Can't reach the server", dot: "bg-rose-400", text: "Changes may not save. Retrying every minute." },
+  unknown: { label: "Connecting", dot: "bg-slate-400", text: "Checking the audit service…" },
 };
 
 type AppLayoutProps = {

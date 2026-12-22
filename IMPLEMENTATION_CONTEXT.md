@@ -35,7 +35,7 @@ This file is the compact context cache for the current productization pass. Upda
 - Graph rate outliers compare against the highest applicable overlapping-contract rate; comparing against the cheapest rate falsely flags valid premium contracts.
 - A submitted carrier ID is considered known only after it resolves to carrier reference data.
 - The public demo uses a hash route and browser-local synthetic processing so static hosts need no rewrite rule or runtime service; every simulated API, graph, and model exchange remains labelled.
-- The public demo processes a default 10-bill portfolio from `frontend/demo/demo-bills.json`, reports aggregate outcomes, and retains a per-bill evidence and service-exchange drill-down.
+- The landing demo audits seven sample invoices in one click (`frontend/src/demo/demoEngine.ts`), mirrors the product's routing, reports billed/approved/held value and overcharges stopped, and opens each invoice to its checks. It shows realistic billing errors only (weight, rate, GST, total, duplicate), not unknown carriers.
 
 ## Baseline evidence
 

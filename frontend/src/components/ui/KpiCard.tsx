@@ -10,7 +10,7 @@ type KpiCardProps = {
 };
 
 const toneClass = {
-  default: "border-slate-200/90 bg-white dark:border-white/10 dark:bg-white/[0.04]",
+  default: "border-line bg-white dark:border-white/10 dark:bg-white/[0.04]",
   good: "border-emerald-200 bg-emerald-50/60 dark:border-emerald-400/20 dark:bg-emerald-400/[0.06]",
   warn: "border-amber-200 bg-amber-50/60 dark:border-amber-400/20 dark:bg-amber-400/[0.06]",
   danger: "border-rose-200 bg-rose-50/60 dark:border-rose-400/20 dark:bg-rose-400/[0.06]",
@@ -28,9 +28,9 @@ export function KpiCard({ label, value, detail, icon, tone = "default", href }: 
       {detail ? <p className={`mt-1 text-xs ${tone === "dark" ? "text-white/50" : "text-slate-500 dark:text-zinc-400"}`}>{detail}</p> : null}
     </>
   );
-  const className = `block rounded-2xl border p-4 shadow-sm shadow-slate-200/30 dark:shadow-none ${toneClass[tone]}`;
+  const className = `block rounded-2xl border p-4 shadow-card dark:shadow-none ${toneClass[tone]}`;
   if (href) {
-    return <a href={href} className={`${className} transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 motion-reduce:transform-none`}>{body}</a>;
+    return <a href={href} className={`${className} transition hover:-translate-y-0.5 hover:shadow-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 motion-reduce:transform-none`}>{body}</a>;
   }
   return <div className={className}>{body}</div>;
 }

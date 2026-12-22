@@ -3,7 +3,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 export function Card({ className = "", ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <section
-      className={`rounded-2xl border border-slate-200/90 bg-white shadow-sm shadow-slate-200/40 dark:border-white/10 dark:bg-white/[0.04] dark:shadow-none ${className}`}
+      className={`rounded-2xl border border-line bg-white shadow-card dark:border-white/10 dark:bg-white/[0.04] dark:shadow-none ${className}`}
       {...props}
     />
   );

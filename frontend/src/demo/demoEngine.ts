@@ -1,431 +1,186 @@
-import demoBatchData from "../../demo/demo-bills.json";
+/**
+ * The landing page's sample audit. Seven invoices from four carriers are
+ * checked in the browser against sample contracts and proof of delivery, with
+ * the same checks and the same routing the product uses: a duplicate is
+ * rejected, overbilled weight is disputed, any other error is held for a
+ * reviewer and a clean invoice is approved. Every finding is computed from the
+ * data below; nothing is sent to the API.
+ */
 
-export type DemoScenarioId = "clean" | "contract" | "weight" | "duplicate" | "total" | "carrier";
+export type DemoOutcome = "approved" | "held" | "disputed" | "rejected";
 
-export type DemoBillInput = {
-  demo_scenario?: DemoScenarioId;
-  id: string;
-  carrier_id?: string;
-  carrier_name: string;
-  bill_number: string;
-  bill_date: string;
-  shipment_reference?: string;
-  lane: string;
-  billed_weight_kg: number;
-  rate_per_kg: number;
-  billing_unit: string;
-  base_charge: number;
-  fuel_surcharge: number;
-  gst_amount: number;
-  total_amount: number;
+export type DemoCheck = {
+  label: string;
+  ok: boolean;
+  detail: string;
+  /** Rupees this problem would have overpaid, fuel surcharge and GST included. */
+  impact?: number;
+};
+
+export type DemoResult = {
+  invoice: DemoInvoice;
+  checks: DemoCheck[];
+  outcome: DemoOutcome;
+  /** One line for the results table. */
+  headline: string;
+  /** Rupees stopped before payment: the overcharge, or the whole invoice when rejected. */
+  impact: number;
+  usedAi: boolean;
 };
 
 type DemoContract = {
-  id: string;
-  rate_per_kg: number;
-  fuel_surcharge_percent: number;
-  effective_date: string;
-  expiry_date: string;
-  tier: string;
-};
-
-type DemoReference = {
-  carrier: { id: string; name: string } | null;
-  contracts: DemoContract[];
-  shipment: { id: string; status: string; lane: string } | null;
-  bols: Array<{ id: string; actual_weight_kg: number }>;
-  duplicate_bill_ids: string[];
-};
-
-export type DemoScenario = {
-  id: DemoScenarioId;
   name: string;
-  eyebrow: string;
-  description: string;
-  bill: DemoBillInput;
-  reference: DemoReference;
+  ratePerKg: number;
+  fuelPercent: number;
+  gstPercent: number;
 };
 
-export type DemoFinding = {
-  code: string;
-  severity: "ok" | "warn" | "error";
-  message: string;
+export type DemoInvoice = {
+  number: string;
+  carrier: string;
+  lane: string;
+  billedKg: number;
+  ratePerKg: number;
+  base: number;
+  fuel: number;
+  gst: number;
+  total: number;
+  /** Weight on the signed proof of delivery. */
+  deliveredKg: number;
+  contracts: DemoContract[];
+  /** Service the shipment was booked under; tells overlapping contracts apart. */
+  bookedService?: string;
+  /** An earlier invoice with the same carrier bill number. */
+  alreadyPaid?: { number: string; date: string };
 };
 
-export type DemoStage = {
-  id: "intake" | "queue" | "graph" | "rules" | "model" | "decision" | "persist";
-  label: string;
-  service: string;
-  detail: string;
-  request?: unknown;
-  response?: unknown;
-  skipped?: boolean;
-};
+const round2 = (value: number) => Math.round(value * 100) / 100;
 
-export type DemoGraphNode = {
-  id: string;
-  label: string;
-  meta: string;
-  kind: "bill" | "carrier" | "contract" | "lane" | "shipment" | "bol" | "missing";
-  x: number;
-  y: number;
-};
+/** An invoice whose charges are computed correctly from the billed rate and percentages. */
+function invoice(
+  fields: Omit<DemoInvoice, "base" | "fuel" | "gst" | "total">,
+  fuelPercent: number,
+  gstPercent: number,
+  overrides: Partial<Pick<DemoInvoice, "total">> = {},
+): DemoInvoice {
+  const base = round2(fields.billedKg * fields.ratePerKg);
+  const fuel = round2((base * fuelPercent) / 100);
+  const gst = round2(((base + fuel) * gstPercent) / 100);
+  return { ...fields, base, fuel, gst, total: round2(base + fuel + gst), ...overrides };
+}
 
-export type DemoGraphEdge = {
-  from: string;
-  to: string;
-  label: string;
-};
+const atlasRoad: DemoContract = { name: "Atlas Freight · Road 2026", ratePerKg: 15, fuelPercent: 8, gstPercent: 12 };
+const atlasNorth: DemoContract = { name: "Atlas Freight · North India 2026", ratePerKg: 11, fuelPercent: 8, gstPercent: 12 };
+const meridianStandard: DemoContract = { name: "Meridian Transport · Standard", ratePerKg: 11.2, fuelPercent: 8, gstPercent: 12 };
+const meridianExpress: DemoContract = { name: "Meridian Transport · Express", ratePerKg: 13.5, fuelPercent: 8, gstPercent: 12 };
+const northline: DemoContract = { name: "Northline Logistics · South 2026", ratePerKg: 12, fuelPercent: 8, gstPercent: 12 };
+const skyline: DemoContract = { name: "Skyline Cargo · Road 2026", ratePerKg: 12.8, fuelPercent: 8, gstPercent: 12 };
 
-export type DemoRun = {
-  bill: DemoBillInput;
-  stages: DemoStage[];
-  findings: DemoFinding[];
-  confidence: number;
-  decision: "auto_approve" | "flag" | "dispute" | "reject";
-  status: "approved" | "awaiting_review" | "disputed" | "rejected";
-  explanation: string;
-  chosenContract: DemoContract | null;
-  graphQuery: string;
-  graphNodes: DemoGraphNode[];
-  graphEdges: DemoGraphEdge[];
-  modelExchange: { prompt: unknown; response: unknown } | null;
-  finalOutput: Record<string, unknown>;
-};
-
-const baseBill: DemoBillInput = {
-  id: "DEMO-FB-LIVE-001",
-  carrier_id: "CAR-DEMO-ATLAS",
-  carrier_name: "Demo Atlas Freight",
-  bill_number: "DEMO/INV/2026/001",
-  bill_date: "2026-08-17",
-  shipment_reference: "DEMO-SHP-DEL-BLR-001",
-  lane: "DEL-BLR",
-  billed_weight_kg: 850,
-  rate_per_kg: 15,
-  billing_unit: "kg",
-  base_charge: 12750,
-  fuel_surcharge: 1020,
-  gst_amount: 2479,
-  total_amount: 16249,
-};
-
-const standardContract: DemoContract = {
-  id: "DEMO-CC-ATLAS-STANDARD",
-  rate_per_kg: 13.65,
-  fuel_surcharge_percent: 8,
-  effective_date: "2026-01-01",
-  expiry_date: "2026-12-31",
-  tier: "Standard road",
-};
-
-const premiumContract: DemoContract = {
-  id: "DEMO-CC-ATLAS-PREMIUM",
-  rate_per_kg: 15,
-  fuel_surcharge_percent: 8,
-  effective_date: "2026-01-01",
-  expiry_date: "2026-12-31",
-  tier: "Priority express",
-};
-
-const baseReference: DemoReference = {
-  carrier: { id: "CAR-DEMO-ATLAS", name: "Demo Atlas Freight" },
-  contracts: [premiumContract],
-  shipment: { id: "DEMO-SHP-DEL-BLR-001", status: "delivered", lane: "DEL-BLR" },
-  bols: [{ id: "DEMO-BOL-DEL-BLR-001", actual_weight_kg: 850 }],
-  duplicate_bill_ids: [],
-};
-
-export const demoScenarios: DemoScenario[] = [
-  {
-    id: "clean",
-    name: "Clean invoice",
-    eyebrow: "Auto approval",
-    description: "Every charge and delivery record agrees with one active contract.",
-    bill: baseBill,
-    reference: baseReference,
-  },
-  {
-    id: "contract",
-    name: "Contract ambiguity",
-    eyebrow: "Bounded model reasoning",
-    description: "Two contracts cover the lane; the model may choose only from those graph results.",
-    bill: { ...baseBill, id: "DEMO-FB-LIVE-002", bill_number: "DEMO/INV/2026/002" },
-    reference: { ...baseReference, contracts: [standardContract, premiumContract] },
-  },
-  {
-    id: "weight",
-    name: "Weight overbilling",
-    eyebrow: "Deterministic dispute",
-    description: "The invoice claims 850 kg while connected delivery evidence proves only 590 kg.",
-    bill: { ...baseBill, id: "DEMO-FB-LIVE-003", bill_number: "DEMO/INV/2026/003" },
-    reference: { ...baseReference, bols: [{ id: "DEMO-BOL-DEL-BLR-003", actual_weight_kg: 590 }] },
-  },
-  {
-    id: "duplicate",
-    name: "Duplicate invoice",
-    eyebrow: "Immediate rejection",
-    description: "The carrier bill number already exists in the tenant evidence graph.",
-    bill: { ...baseBill, id: "DEMO-FB-LIVE-004" },
-    reference: { ...baseReference, duplicate_bill_ids: ["DEMO-FB-PAID-884"] },
-  },
-  {
-    id: "total",
-    name: "Inconsistent total",
-    eyebrow: "Human review",
-    description: "The submitted total does not equal base charge, surcharge, and tax.",
-    bill: { ...baseBill, id: "DEMO-FB-LIVE-005", bill_number: "DEMO/INV/2026/005", total_amount: 17999 },
-    reference: baseReference,
-  },
-  {
-    id: "carrier",
-    name: "Unknown carrier",
-    eyebrow: "Master-data control",
-    description: "A submitted carrier identifier cannot be resolved to tenant reference data.",
-    bill: {
-      ...baseBill,
-      id: "DEMO-FB-LIVE-006",
-      bill_number: "DEMO/INV/2026/006",
-      carrier_id: "CAR-NOT-IN-MASTER",
-      carrier_name: "Unregistered Express",
-    },
-    reference: { carrier: null, contracts: [], shipment: null, bols: [], duplicate_bill_ids: [] },
-  },
+export const demoInvoices: DemoInvoice[] = [
+  invoice({ number: "ATF/26-27/0418", carrier: "Atlas Freight", lane: "Delhi → Bengaluru", billedKg: 850, ratePerKg: 15, deliveredKg: 850, contracts: [atlasRoad] }, 8, 12),
+  invoice({ number: "MRT/26-27/1092", carrier: "Meridian Transport", lane: "Mumbai → Pune", billedKg: 1200, ratePerKg: 13.5, deliveredKg: 1200, contracts: [meridianStandard, meridianExpress], bookedService: "Express" }, 8, 12),
+  invoice({ number: "NLL/26-27/0377", carrier: "Northline Logistics", lane: "Bengaluru → Hyderabad", billedKg: 1150, ratePerKg: 12, deliveredKg: 890, contracts: [northline] }, 8, 12),
+  invoice({ number: "SKC/26-27/0561", carrier: "Skyline Cargo", lane: "Chennai → Bengaluru", billedKg: 900, ratePerKg: 14.2, deliveredKg: 900, contracts: [skyline] }, 8, 12),
+  invoice({ number: "ATF/26-27/0433", carrier: "Atlas Freight", lane: "Delhi → Jaipur", billedKg: 1400, ratePerKg: 11, deliveredKg: 1400, contracts: [atlasNorth] }, 8, 18),
+  invoice({ number: "MRT/26-27/1107", carrier: "Meridian Transport", lane: "Mumbai → Ahmedabad", billedKg: 1000, ratePerKg: 11.2, deliveredKg: 1000, contracts: [meridianStandard] }, 8, 12, { total: 14547.52 }),
+  invoice({ number: "NLL/26-27/0311", carrier: "Northline Logistics", lane: "Bengaluru → Hyderabad", billedKg: 600, ratePerKg: 12, deliveredKg: 600, contracts: [northline], alreadyPaid: { number: "NLL/26-27/0311", date: "14 Aug" } }, 8, 12),
 ];
 
-export const demoBatchBills = demoBatchData as DemoBillInput[];
+const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const inrExact = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
+export const rupees = (value: number) => inr.format(value);
+const exact = (value: number) => inrExact.format(value);
+const kg = (value: number) => `${value.toLocaleString("en-IN")} kg`;
 
-function closeEnough(actual: number, expected: number) {
-  if (expected === 0) return actual === 0;
-  return Math.abs(actual - expected) / expected <= 0.02;
-}
+/** A rupee or 0.25%, whichever is larger, covers rounding on the carrier's side. */
+const close = (actual: number, expected: number) => Math.abs(actual - expected) <= Math.max(1, Math.abs(expected) * 0.0025);
 
-function finding(code: string, severity: DemoFinding["severity"], message: string): DemoFinding {
-  return { code, severity, message };
-}
+export function auditInvoice(inv: DemoInvoice): DemoResult {
+  const checks: DemoCheck[] = [];
+  // Overlapping contracts are the one place AI helps: it chooses between them
+  // using the booking, never the billed rate. Amounts are checked by rules.
+  const usedAi = inv.contracts.length > 1;
+  const contract = usedAi
+    ? inv.contracts.find((item) => inv.bookedService && item.name.endsWith(inv.bookedService)) ?? inv.contracts[0]
+    : inv.contracts[0];
+  const grossUp = (1 + contract.fuelPercent / 100) * (1 + contract.gstPercent / 100);
 
-function buildGraph(bill: DemoBillInput, reference: DemoReference) {
-  const nodes: DemoGraphNode[] = [
-    { id: "bill", label: bill.id, meta: `₹${bill.total_amount.toLocaleString("en-IN")}`, kind: "bill", x: 78, y: 210 },
-    reference.carrier
-      ? { id: "carrier", label: reference.carrier.name, meta: reference.carrier.id, kind: "carrier", x: 260, y: 76 }
-      : { id: "carrier", label: "No carrier match", meta: bill.carrier_id ?? "missing ID", kind: "missing", x: 260, y: 76 },
-    { id: "lane", label: bill.lane, meta: "Lane", kind: "lane", x: 665, y: 92 },
-  ];
-  const edges: DemoGraphEdge[] = [];
+  checks.push(inv.alreadyPaid
+    ? { label: "Duplicate", ok: false, detail: `Bill number already paid on ${inv.alreadyPaid.date}; this is a resubmission.`, impact: inv.total }
+    : { label: "Duplicate", ok: true, detail: "Bill number not seen before." });
 
-  if (reference.carrier) edges.push({ from: "bill", to: "carrier", label: "BILLED_BY" });
-  reference.contracts.forEach((contract, index) => {
-    const id = `contract-${index}`;
-    nodes.push({
-      id,
-      label: contract.id.replace("DEMO-CC-ATLAS-", ""),
-      meta: `₹${contract.rate_per_kg}/kg · ${contract.tier}`,
-      kind: "contract",
-      x: 460,
-      y: reference.contracts.length > 1 ? 45 + index * 105 : 92,
-    });
-    edges.push({ from: "carrier", to: id, label: "HAS_CONTRACT" });
-    edges.push({ from: id, to: "lane", label: "COVERS_LANE" });
+  checks.push({
+    label: "Contract",
+    ok: true,
+    detail: usedAi
+      ? `${inv.contracts.length} contracts cover this lane. AI picked ${contract.name} because the shipment was booked ${inv.bookedService?.toLowerCase()}.`
+      : `Matched to ${contract.name}.`,
   });
 
-  if (reference.shipment) {
-    nodes.push({ id: "shipment", label: reference.shipment.id, meta: reference.shipment.status, kind: "shipment", x: 285, y: 310 });
-    edges.push({ from: "bill", to: "shipment", label: "REFERENCES" });
-  }
-  reference.bols.forEach((bol, index) => {
-    const id = `bol-${index}`;
-    nodes.push({ id, label: bol.id, meta: `${bol.actual_weight_kg} kg delivered`, kind: "bol", x: 535, y: 318 + index * 68 });
-    edges.push({ from: "shipment", to: id, label: "HAS_BOL" });
-  });
-  return { nodes, edges };
+  const rateOver = round2(inv.ratePerKg - contract.ratePerKg);
+  checks.push(rateOver > 0.005
+    ? { label: "Rate", ok: false, detail: `${exact(inv.ratePerKg)}/kg billed; the contract rate is ${exact(contract.ratePerKg)}/kg.`, impact: round2(rateOver * inv.billedKg * grossUp) }
+    : { label: "Rate", ok: true, detail: `${exact(inv.ratePerKg)}/kg matches the contract.` });
+
+  const excessKg = inv.billedKg - inv.deliveredKg;
+  checks.push(excessKg > inv.deliveredKg * 0.02
+    ? { label: "Weight", ok: false, detail: `${kg(inv.billedKg)} billed; proof of delivery shows ${kg(inv.deliveredKg)}.`, impact: round2(excessKg * contract.ratePerKg * grossUp) }
+    : { label: "Weight", ok: true, detail: `${kg(inv.billedKg)} agrees with proof of delivery.` });
+
+  const expectedFuel = round2((inv.base * contract.fuelPercent) / 100);
+  checks.push(close(inv.fuel, expectedFuel)
+    ? { label: "Fuel surcharge", ok: true, detail: `${contract.fuelPercent}% as contracted.` }
+    : { label: "Fuel surcharge", ok: false, detail: `${exact(inv.fuel)} billed; ${contract.fuelPercent}% is ${exact(expectedFuel)}.`, impact: round2((inv.fuel - expectedFuel) * (1 + contract.gstPercent / 100)) });
+
+  const taxable = inv.base + inv.fuel;
+  const expectedGst = round2((taxable * contract.gstPercent) / 100);
+  const billedGstPercent = Math.round((inv.gst / taxable) * 1000) / 10;
+  checks.push(close(inv.gst, expectedGst)
+    ? { label: "GST", ok: true, detail: `${contract.gstPercent}% as contracted.` }
+    : { label: "GST", ok: false, detail: `${billedGstPercent}% charged on a ${contract.gstPercent}% contract.`, impact: round2(inv.gst - expectedGst) });
+
+  const sum = round2(inv.base + inv.fuel + inv.gst);
+  checks.push(close(inv.total, sum)
+    ? { label: "Total", ok: true, detail: "Base, fuel surcharge and GST add up to the total." }
+    : { label: "Total", ok: false, detail: `${exact(inv.total)} invoiced; the lines add up to ${exact(sum)}.`, impact: round2(inv.total - sum) });
+
+  const problems = checks.filter((check) => !check.ok);
+  const outcome: DemoOutcome = inv.alreadyPaid ? "rejected"
+    : problems.some((check) => check.label === "Weight") ? "disputed"
+      : problems.length ? "held" : "approved";
+  // A rejected invoice stops in full; otherwise the overcharges add up.
+  const impact = outcome === "rejected" ? inv.total : round2(problems.reduce((total, check) => total + (check.impact ?? 0), 0));
+
+  const headlines: Record<string, string> = {
+    Duplicate: "Already paid",
+    Rate: "Rate above contract",
+    Weight: `${kg(excessKg)} not delivered`,
+    "Fuel surcharge": "Fuel surcharge above contract",
+    GST: `GST at ${billedGstPercent}%, contract says ${contract.gstPercent}%`,
+    Total: "Total doesn't add up",
+  };
+  const headline = problems.length
+    ? headlines[problems[0].label]
+    : usedAi ? "Clean, after AI picked the contract" : "Clean";
+
+  return { invoice: inv, checks, outcome, headline, impact, usedAi };
 }
 
-export function processDemoBill(bill: DemoBillInput, scenario: DemoScenario): DemoRun {
-  const reference = scenario.reference;
-  const findings: DemoFinding[] = [];
+export type DemoSummary = {
+  billed: number;
+  approved: { count: number; value: number };
+  heldBack: { count: number; value: number };
+  stopped: number;
+};
 
-  findings.push(reference.duplicate_bill_ids.length
-    ? finding("DUPLICATE_BILL", "error", `Bill number already exists as ${reference.duplicate_bill_ids.join(", ")}.`)
-    : finding("NO_DUPLICATE", "ok", "No duplicate carrier bill number found."));
-  findings.push(reference.carrier
-    ? finding("CARRIER_KNOWN", "ok", `Carrier resolved to ${reference.carrier.id}.`)
-    : finding("UNKNOWN_CARRIER", "error", `Carrier ${bill.carrier_id ?? bill.carrier_name} is not in tenant master data.`));
-
-  const expectedTotal = Math.round((bill.base_charge + bill.fuel_surcharge + bill.gst_amount) * 100) / 100;
-  findings.push(closeEnough(bill.total_amount, expectedTotal)
-    ? finding("TOTAL_CONSISTENT", "ok", `Total ₹${bill.total_amount} equals base + surcharge + tax.`)
-    : finding("TOTAL_INCONSISTENT", "error", `Total ₹${bill.total_amount} does not equal ₹${expectedTotal}.`));
-
-  const bolWeight = reference.bols.reduce((sum, bol) => sum + bol.actual_weight_kg, 0);
-  if (!reference.bols.length) {
-    findings.push(finding("NO_BOL", "warn", "No bill of lading is connected to this invoice."));
-  } else if (bill.billed_weight_kg > bolWeight * 1.02) {
-    findings.push(finding("WEIGHT_MISMATCH", "error", `Billed ${bill.billed_weight_kg} kg exceeds BOL evidence of ${bolWeight} kg.`));
-  } else if (!closeEnough(bill.billed_weight_kg, bolWeight)) {
-    findings.push(finding("WEIGHT_MISMATCH", "warn", `Billed ${bill.billed_weight_kg} kg is below BOL evidence of ${bolWeight} kg.`));
-  } else {
-    findings.push(finding("WEIGHT_MATCH", "ok", `Billed weight agrees with ${bolWeight} kg of BOL evidence.`));
-  }
-
-  let chosenContract: DemoContract | null = null;
-  let modelExchange: DemoRun["modelExchange"] = null;
-  if (reference.contracts.length) {
-    chosenContract = reference.contracts.reduce((best, candidate) =>
-      Math.abs(candidate.rate_per_kg - bill.rate_per_kg) < Math.abs(best.rate_per_kg - bill.rate_per_kg)
-        ? candidate
-        : best,
-    );
-    if (reference.contracts.length > 1) {
-      modelExchange = {
-        prompt: {
-          task: "Choose exactly one supplied contract; do not calculate invoice totals.",
-          bill: { lane: bill.lane, rate_per_kg: bill.rate_per_kg, billed_weight_kg: bill.billed_weight_kg },
-          allowed_contracts: reference.contracts.map(({ id, rate_per_kg, tier }) => ({ id, rate_per_kg, tier })),
-        },
-        response: {
-          chosen_contract_id: chosenContract.id,
-          reasoning: `${chosenContract.tier} is the closest permitted rate match for the submitted bill.`,
-          simulated: true,
-        },
-      };
-    }
-    findings.push(closeEnough(bill.rate_per_kg, chosenContract.rate_per_kg)
-      ? finding("RATE_MATCH", "ok", `Billed ₹${bill.rate_per_kg}/kg matches ${chosenContract.id}.`)
-      : finding("RATE_MISMATCH", "error", `Billed ₹${bill.rate_per_kg}/kg differs from contracted ₹${chosenContract.rate_per_kg}/kg.`));
-    const expectedBase = Math.round(bill.billed_weight_kg * chosenContract.rate_per_kg * 100) / 100;
-    findings.push(closeEnough(bill.base_charge, expectedBase)
-      ? finding("BASE_CHARGE_MATCH", "ok", `Base charge agrees with weight × contracted rate.`)
-      : finding("BASE_CHARGE_MISMATCH", "error", `Base charge should be ₹${expectedBase}.`));
-  } else {
-    findings.push(finding("NO_CONTRACT", "error", "No carrier contract covers the submitted lane."));
-  }
-
-  const uniqueFindings = Array.from(new Map(findings.map((item) => [item.code, item])).values());
-  const errors = uniqueFindings.filter((item) => item.severity === "error");
-  const warnings = uniqueFindings.filter((item) => item.severity === "warn");
-  let confidence = Math.max(0, Math.min(1, 1 - errors.length * 0.25 - warnings.length * 0.08));
-  if (reference.contracts.length > 1) confidence -= 0.15;
-  confidence = Math.round(Math.max(0, confidence) * 1000) / 1000;
-
-  const errorCodes = new Set(errors.map((item) => item.code));
-  let decision: DemoRun["decision"];
-  if (errorCodes.has("DUPLICATE_BILL")) decision = "reject";
-  else if (confidence >= 0.85 && errors.length === 0) decision = "auto_approve";
-  else if (confidence <= 0.4 || ["UNKNOWN_CARRIER", "WEIGHT_MISMATCH"].some((code) => errorCodes.has(code))) decision = "dispute";
-  else decision = "flag";
-
-  const statusMap: Record<DemoRun["decision"], DemoRun["status"]> = {
-    auto_approve: "approved",
-    flag: "awaiting_review",
-    dispute: "disputed",
-    reject: "rejected",
-  };
-  const status = statusMap[decision];
-  const topIssue = errors[0]?.message;
-  const explanation = topIssue
-    ? `${bill.id} is ${status.replace("_", " ")} because ${topIssue.toLowerCase()}`
-    : `${bill.id} is approved after contract, rate, charge, weight, duplicate, and total controls completed.`;
-
-  const graphQuery = `MATCH (c:Carrier {tenant_id: $tenant_id, id: $carrier_id})\n` +
-    `OPTIONAL MATCH (c)-[:HAS_CONTRACT]->(cc:Contract)-[r:COVERS_LANE]->(:Lane {lane: $lane})\n` +
-    `OPTIONAL MATCH (fb:FreightBill {bill_number: $bill_number})-[:REFERENCES]->(s:Shipment)-[:HAS_BOL]->(bol:BOL)\n` +
-    `RETURN c, collect(DISTINCT cc) AS contracts, s, collect(DISTINCT bol) AS bols`;
-  const { nodes: graphNodes, edges: graphEdges } = buildGraph(bill, reference);
-
-  const finalOutput = {
-    id: bill.id,
-    status,
-    decision,
-    confidence_score: confidence,
-    chosen_contract: chosenContract?.id ?? null,
-    findings: uniqueFindings,
-    explanation,
-    evidence: {
-      carrier: reference.carrier,
-      shipment: reference.shipment,
-      bol_count: reference.bols.length,
-      duplicate_bill_ids: reference.duplicate_bill_ids,
-    },
-  };
-
-  const stages: DemoStage[] = [
-    {
-      id: "intake",
-      label: "Validate API input",
-      service: "FastAPI",
-      detail: "Schema, tenant, idempotency, and correlation metadata are checked.",
-      request: { method: "POST", path: "/freight-bills", body: bill },
-      response: { status: 202, bill_id: bill.id, correlation_id: "demo-trace-7f8c" },
-    },
-    {
-      id: "queue",
-      label: "Persist and enqueue",
-      service: "PostgreSQL → Redis → Celery",
-      detail: "The bill is committed before a durable worker task is published.",
-      request: { task: "freightflow.process_bill", bill_id: bill.id },
-      response: { task_id: "demo-task-c41a", state: "queued" },
-    },
-    {
-      id: "graph",
-      label: "Traverse evidence graph",
-      service: "Neo4j / Cypher",
-      detail: "Carrier, contracts, lane, shipment, BOL, and duplicate relationships are loaded.",
-      request: { query: graphQuery, parameters: { tenant_id: "demo", carrier_id: bill.carrier_id, lane: bill.lane, bill_number: bill.bill_number } },
-      response: { carrier: reference.carrier, contracts: reference.contracts, shipment: reference.shipment, bols: reference.bols, duplicate_bill_ids: reference.duplicate_bill_ids },
-    },
-    {
-      id: "rules",
-      label: "Run financial controls",
-      service: "Deterministic Python rules",
-      detail: "Exact totals, rates, charges, weights, dates, and duplicates stay outside the model.",
-      request: { bill_id: bill.id, evidence_snapshot: true },
-      response: { findings: uniqueFindings },
-    },
-    {
-      id: "model",
-      label: modelExchange ? "Resolve bounded ambiguity" : "Model call not required",
-      service: modelExchange ? "LLM adapter" : "Policy guard",
-      detail: modelExchange ? "The model chooses only from graph-supplied contract IDs." : "Deterministic evidence is sufficient, so cost and hallucination risk are avoided.",
-      request: modelExchange?.prompt,
-      response: modelExchange?.response ?? { skipped: true, reason: "No ambiguity requiring language reasoning" },
-      skipped: !modelExchange,
-    },
-    {
-      id: "decision",
-      label: "Score and route",
-      service: "LangGraph decision node",
-      detail: "Findings become an explainable confidence score and workflow decision.",
-      request: { errors: errors.length, warnings: warnings.length, ambiguity_penalty: reference.contracts.length > 1 ? 0.15 : 0 },
-      response: { confidence, decision, next: decision === "flag" ? "human_review" : "finalize" },
-    },
-    {
-      id: "persist",
-      label: "Persist final output",
-      service: "PostgreSQL + audit log",
-      detail: "Decision, evidence, explanation, and timeline are stored for reconstruction.",
-      request: { bill_id: bill.id, decision },
-      response: finalOutput,
-    },
-  ];
-
+export function summarize(results: DemoResult[]): DemoSummary {
+  const approved = results.filter((item) => item.outcome === "approved");
+  const heldBack = results.filter((item) => item.outcome !== "approved");
+  const sum = (items: DemoResult[], pick: (item: DemoResult) => number) => round2(items.reduce((total, item) => total + pick(item), 0));
   return {
-    bill,
-    stages,
-    findings: uniqueFindings,
-    confidence,
-    decision,
-    status,
-    explanation,
-    chosenContract,
-    graphQuery,
-    graphNodes,
-    graphEdges,
-    modelExchange,
-    finalOutput,
+    billed: sum(results, (item) => item.invoice.total),
+    approved: { count: approved.length, value: sum(approved, (item) => item.invoice.total) },
+    heldBack: { count: heldBack.length, value: sum(heldBack, (item) => item.invoice.total) },
+    stopped: sum(heldBack, (item) => item.impact),
   };
-}
-
-export function scenarioById(id: DemoScenarioId) {
-  return demoScenarios.find((scenario) => scenario.id === id) ?? demoScenarios[0];
 }

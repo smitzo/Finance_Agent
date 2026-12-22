@@ -1,5 +1,5 @@
-import { ArrowRight, BadgeIndianRupee, BarChart3, Building2, Check, CheckCircle2, ChevronDown, ClipboardCheck, FileSearch, FileSpreadsheet, Gauge, Gavel, History, KeyRound, ListChecks, Play, ShieldCheck, Sparkles, Truck, Users, Zap } from "lucide-react";
-import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowRight, BadgeIndianRupee, BarChart3, Building2, Check, CheckCircle2, ClipboardCheck, FileSearch, FileSpreadsheet, Gauge, Gavel, History, KeyRound, ListChecks, Play, Plus, ShieldCheck, Sparkles, Truck, Users, Zap } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, focusRing } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Drawer } from "../../components/ui/Overlay";
@@ -102,10 +102,10 @@ export function AuthScreen({
           </div>
         </section>
 
-        <section aria-label="What every invoice gets" className="border-y border-white/[0.06] bg-forest-900/60">
-          <dl className="mx-auto grid max-w-7xl grid-cols-2 gap-px px-5 lg:grid-cols-4 lg:px-8">
+        <section aria-label="What every invoice gets" className="border-y border-white/[0.06]">
+          <dl className="mx-auto grid max-w-6xl divide-white/[0.06] px-5 sm:grid-cols-3 sm:divide-x lg:px-8">
             {facts.map(([value, label]) => (
-              <div key={label} className="px-2 py-7 sm:px-6">
+              <div key={label} className="px-2 py-5 sm:px-8 sm:py-8 sm:first:pl-0">
                 <dt className="sr-only">{label}</dt>
                 <dd className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">{value}</dd>
                 <dd className="mt-1 text-sm text-white/55">{label}</dd>
@@ -114,97 +114,97 @@ export function AuthScreen({
           </dl>
         </section>
 
-        <section id="product" className="bg-[#f4f7f6] px-5 py-20 text-slate-950 lg:px-8 lg:py-28">
-          <div className="mx-auto max-w-7xl">
-            <SectionIntro eyebrow="Product" title="Everything between a carrier invoice and a payment you can defend." text="One workspace for finance, logistics and your auditors: the checks, the queue, the disputes and the numbers." />
-            <div className="mt-12 grid gap-4 md:grid-cols-6">
-              {features.map(({ icon: Icon, title, text, span, dark }) => (
-                <article key={title} className={`rounded-3xl border p-7 ${span} ${dark ? "border-forest-800 bg-forest-800 text-white" : "border-slate-200 bg-white"}`}>
-                  <span className={`grid h-11 w-11 place-items-center rounded-xl ${dark ? "bg-accent text-accent-ink" : "bg-emerald-50 text-emerald-700"}`}><Icon className="h-5 w-5" /></span>
-                  <h3 className="mt-6 text-lg font-semibold tracking-tight">{title}</h3>
-                  <p className={`mt-2 text-sm leading-6 ${dark ? "text-white/65" : "text-slate-600"}`}>{text}</p>
-                </article>
-              ))}
-            </div>
+        <Band id="product" tone="raised">
+          <SectionIntro eyebrow="Product" title="Everything between a carrier invoice and a payment you can defend." text="One workspace for finance, logistics and your auditors: the checks, the queue, the disputes and the numbers." />
+          <div className="mx-auto mt-14 grid max-w-6xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {features.map(({ icon: Icon, title, text }) => (
+              <article key={title} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-7 transition hover:border-white/[0.14]">
+                <span className="grid h-10 w-10 place-items-center rounded-xl bg-accent/10 text-accent"><Icon className="h-5 w-5" /></span>
+                <h3 className="mt-5 text-base font-semibold tracking-tight">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-white/60">{text}</p>
+              </article>
+            ))}
           </div>
-        </section>
+          <p className="mx-auto mt-12 flex max-w-2xl items-start justify-center gap-3 text-center text-base leading-7 text-white/75">
+            <Sparkles className="mt-1 h-4 w-4 shrink-0 text-accent" aria-hidden />
+            <span><strong className="font-semibold text-white">AI where it helps, never on the money.</strong> It only matches messy carrier names and picks between overlapping contracts. Every amount is checked by rules.</span>
+          </p>
+        </Band>
 
-        <section id="how-it-works" className="scroll-mt-16 bg-white px-5 py-20 text-slate-950 lg:px-8 lg:py-28">
-          <div className="mx-auto max-w-7xl">
-            <div className="grid gap-10 lg:grid-cols-[.8fr_1.2fr] lg:items-end">
-              <SectionIntro eyebrow="How it works" title="Set up once. Every invoice after that is audited for you." />
-              <ol className="grid gap-3 sm:grid-cols-2">
-                {steps.map(([number, title, text]) => (
-                  <li key={number} className="flex gap-4 rounded-2xl border border-slate-200 p-4">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-forest-800 text-xs font-bold text-accent">{number}</span>
-                    <div><h3 className="text-sm font-semibold">{title}</h3><p className="mt-1 text-sm leading-6 text-slate-600">{text}</p></div>
-                  </li>
-                ))}
-              </ol>
+        <Band id="how-it-works">
+          <SectionIntro eyebrow="How it works" title="Set up once. Every invoice after that is audited for you." />
+          <ol className="mx-auto mt-14 grid max-w-6xl gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {steps.map(([number, title, text]) => (
+              <li key={number} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6">
+                <span className="text-xs font-bold tabular-nums text-accent">{number}</span>
+                <h3 className="mt-3 text-base font-semibold">{title}</h3>
+                <p className="mt-1.5 text-sm leading-6 text-white/60">{text}</p>
+              </li>
+            ))}
+          </ol>
+          <div className="mx-auto mt-16 max-w-6xl overflow-hidden rounded-[22px] border border-white/10 bg-forest-900 shadow-[0_40px_120px_rgba(0,0,0,.45)]">
+            <div className="flex items-center gap-2 border-b border-white/[0.08] px-4 py-3" aria-hidden>
+              <span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" /><span className="h-2.5 w-2.5 rounded-full bg-white/15" />
+              <span className="flex-1 text-center text-[11px] font-medium uppercase tracking-[0.16em] text-white/40">Sample audit · runs in your browser</span>
+              <span className="w-12" />
             </div>
-            <div className="mt-12">
-              <Suspense fallback={<div className="h-[560px] animate-pulse rounded-[28px] border border-slate-200 bg-slate-50 motion-reduce:animate-none" aria-busy="true" />}>
+            <div className="bg-[#f4f7f6] p-2 text-slate-950 sm:p-3">
+              <Suspense fallback={<div className="h-[640px] animate-pulse rounded-[20px] bg-white motion-reduce:animate-none" aria-busy="true" />}>
                 <WorkflowDemo />
               </Suspense>
             </div>
           </div>
-        </section>
+        </Band>
 
-        <section id="security" className="px-5 py-20 lg:px-8 lg:py-28">
-          <div className="mx-auto max-w-7xl">
-            <SectionIntro dark eyebrow="Security and control" title="Built for the people who sign off on payments." text="Every workspace is isolated, every action is permissioned, and every decision can be traced back to its evidence." />
-            <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {controls.map(({ icon: Icon, title, text }) => (
-                <article key={title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-6">
-                  <Icon className="h-5 w-5 text-accent" />
-                  <h3 className="mt-4 font-semibold">{title}</h3>
-                  <p className="mt-2 text-sm leading-6 text-white/60">{text}</p>
-                </article>
-              ))}
-            </div>
+        <Band id="security" tone="raised">
+          <SectionIntro eyebrow="Security and control" title="Built for the people who sign off on payments." text="Every workspace is isolated, every action is permissioned, and every decision can be traced back to its evidence." />
+          <div className="mx-auto mt-14 grid max-w-6xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {controls.map(({ icon: Icon, title, text }) => (
+              <article key={title} className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-7">
+                <Icon className="h-5 w-5 text-accent" />
+                <h3 className="mt-4 font-semibold">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-white/60">{text}</p>
+              </article>
+            ))}
           </div>
-        </section>
+        </Band>
 
-        <section id="faq" className="bg-[#f4f7f6] px-5 py-20 text-slate-950 lg:px-8 lg:py-24">
-          <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[.8fr_1.2fr]">
-            <SectionIntro eyebrow="Questions" title="What teams ask before they start." />
-            <div className="divide-y divide-slate-200 rounded-3xl border border-slate-200 bg-white">
-              {faqs.map(([question, answer]) => (
-                <details key={question} className="group p-6">
-                  <summary className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded font-semibold ${focusRing}`}>
-                    {question}
-                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition group-open:rotate-180 motion-reduce:transition-none" />
-                  </summary>
-                  <p className="mt-3 text-sm leading-6 text-slate-600">{answer}</p>
-                </details>
-              ))}
-            </div>
+        <Band id="faq">
+          <SectionIntro eyebrow="Questions" title="What teams ask before they start." />
+          <div className="mx-auto mt-12 max-w-3xl divide-y divide-white/[0.08] border-y border-white/[0.08]">
+            {faqs.map(([question, answer]) => (
+              <details key={question} className="group py-5">
+                <summary className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded font-medium text-white/90 hover:text-white ${focusRing}`}>
+                  {question}
+                  <Plus className="h-4 w-4 shrink-0 text-white/45 transition group-open:rotate-45 motion-reduce:transition-none" />
+                </summary>
+                <p className="mt-3 max-w-2xl text-sm leading-6 text-white/60">{answer}</p>
+              </details>
+            ))}
           </div>
-        </section>
+        </Band>
 
-        <section className="px-5 py-20 lg:px-8">
-          <div className="relative mx-auto max-w-7xl overflow-hidden rounded-[32px] border border-white/10 bg-forest-850 px-6 py-14 text-center sm:px-12">
-            <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(50%_80%_at_50%_0%,rgba(52,211,153,0.18),transparent_70%)]" />
-            <h2 className="relative mx-auto max-w-2xl text-3xl font-semibold tracking-[-0.03em] md:text-4xl">Start auditing this month's invoices.</h2>
-            <p className="relative mx-auto mt-4 max-w-xl text-white/65">Create a workspace, add your carriers and contracts, and import your first batch. You can invite your team when you are ready.</p>
-            <div className="relative mt-8 flex flex-wrap justify-center gap-3">
-              <Button variant="accent" size="lg" onClick={() => setMode("signup")} icon={<ArrowRight className="h-4 w-4" />}>Create your workspace</Button>
-              <button onClick={() => setMode("signin")} className={`inline-flex h-12 items-center rounded-xl border border-white/15 px-6 text-sm font-semibold text-white/90 hover:bg-white/[0.07] ${focusRing}`}>Sign in</button>
-            </div>
+        <section className="relative overflow-hidden border-t border-white/[0.06] px-5 py-24 text-center lg:px-8 lg:py-32">
+          <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(45%_70%_at_50%_100%,rgba(52,211,153,0.14),transparent_70%)]" />
+          <h2 className="relative mx-auto max-w-2xl text-3xl font-semibold tracking-[-0.035em] md:text-5xl md:leading-[1.08]">Start auditing this month's invoices.</h2>
+          <p className="relative mx-auto mt-5 max-w-xl text-lg leading-8 text-white/60">Create a workspace, add your carriers and contracts, and import your first batch. You can invite your team when you are ready.</p>
+          <div className="relative mt-9 flex flex-wrap justify-center gap-3">
+            <Button variant="accent" size="lg" onClick={() => setMode("signup")} icon={<ArrowRight className="h-4 w-4" />}>Create your workspace</Button>
+            <button onClick={() => setMode("signin")} className={`inline-flex h-12 items-center rounded-xl border border-white/15 px-6 text-sm font-semibold text-white/90 hover:bg-white/[0.07] ${focusRing}`}>Sign in</button>
           </div>
         </section>
       </main>
 
       <footer className="border-t border-white/[0.06] px-5 py-10 text-sm text-white/45 lg:px-8">
-        <div className="mx-auto flex max-w-7xl flex-col justify-between gap-6 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-accent text-accent-ink"><Truck className="h-4 w-4" /></span>
-            <span><strong className="block text-white/85">FreightFlow</strong>Freight invoice audit for Indian shippers</span>
-          </div>
-          <nav className="flex flex-wrap gap-6" aria-label="Footer">
-            {navLinks.map(([target, label]) => <a key={target} href={`#${target}`} className="hover:text-white">{label}</a>)}
+        <div className="mx-auto flex max-w-6xl flex-col items-center gap-5 text-center md:flex-row md:justify-center md:gap-8">
+          <span className="flex items-center gap-2.5">
+            <span className="grid h-7 w-7 place-items-center rounded-lg bg-accent text-accent-ink"><Truck className="h-3.5 w-3.5" /></span>
+            <strong className="font-semibold text-white/85">FreightFlow</strong>
+          </span>
+          <nav className="flex flex-wrap justify-center gap-6" aria-label="Footer">
+            {navLinks.map(([target, label]) => <a key={target} href={`#${target}`} className={`rounded hover:text-white ${focusRing}`}>{label}</a>)}
           </nav>
-          <span>© {new Date().getFullYear()} FreightFlow</span>
+          <span>© {new Date().getFullYear()} FreightFlow · Freight invoice audit for Indian shippers</span>
         </div>
       </footer>
 
@@ -218,13 +218,22 @@ export function AuthScreen({
   );
 }
 
-function SectionIntro({ eyebrow, title, text, dark = false }: { eyebrow: string; title: string; text?: string; dark?: boolean }) {
+function SectionIntro({ eyebrow, title, text }: { eyebrow: string; title: string; text?: string }) {
   return (
-    <div className="max-w-2xl">
-      <p className={`text-xs font-bold uppercase tracking-[0.22em] ${dark ? "text-accent" : "text-emerald-700"}`}>{eyebrow}</p>
-      <h2 className="mt-4 text-3xl font-semibold tracking-[-0.035em] md:text-[44px] md:leading-[1.08]">{title}</h2>
-      {text ? <p className={`mt-4 text-lg leading-8 ${dark ? "text-white/60" : "text-slate-600"}`}>{text}</p> : null}
+    <div className="mx-auto max-w-3xl text-center">
+      <p className="text-xs font-bold uppercase tracking-[0.22em] text-accent">{eyebrow}</p>
+      <h2 className="mt-4 text-3xl font-semibold tracking-[-0.035em] md:text-5xl md:leading-[1.08]">{title}</h2>
+      {text ? <p className="mx-auto mt-5 max-w-2xl text-lg leading-8 text-white/60">{text}</p> : null}
     </div>
+  );
+}
+
+/** One section of the dark page; neighbouring bands alternate a slightly raised tone. */
+function Band({ id, tone, children }: { id: string; tone?: "raised"; children: ReactNode }) {
+  return (
+    <section id={id} className={`scroll-mt-16 border-t border-white/[0.06] px-5 py-24 lg:px-8 lg:py-32 ${tone === "raised" ? "bg-forest-900/70" : ""}`}>
+      {children}
+    </section>
   );
 }
 
@@ -235,29 +244,27 @@ const heroPoints = ["Contract, shipment and BOL matching", "Reviewer approval fo
 const facts: Array<[string, string]> = [
   ["7 checks", "on every invoice: rate, minimum, fuel, GST, total, duplicate, weight"],
   ["3-way match", "contract, shipment and proof of delivery"],
-  ["4 roles", "viewer, user, manager and workspace admin"],
   ["Every decision", "recorded with its evidence and who made it"],
 ];
 
 const features = [
-  { icon: Zap, title: "Contract-aware audit", text: "Rates, minimum charges, fuel surcharge revisions, GST slabs, totals, duplicates and billed weight against delivered weight, checked on every invoice.", span: "md:col-span-3", dark: true },
-  { icon: ClipboardCheck, title: "An exceptions queue that sorts itself", text: "Held invoices are ranked by risk and age, with the reason, the evidence and one-click approve, dispute or reject.", span: "md:col-span-3" },
-  { icon: Gavel, title: "Disputes and credit notes", text: "Send overcharges back, record the credit note or withdrawal, and see what each dispute recovered.", span: "md:col-span-2" },
-  { icon: ListChecks, title: "Bulk actions and filters", text: "Filter any list by date, carrier and status, then approve, re-audit or update many records at once.", span: "md:col-span-2" },
-  { icon: FileSpreadsheet, title: "Import from your ERP", text: "Enter invoices by hand or import CSV and JSON batches; export the approved list for your payment run.", span: "md:col-span-2" },
-  { icon: BarChart3, title: "Analytics that finance trusts", text: "Billed, approved, held and recovered value by month, carrier and lane, with the reasons invoices are held.", span: "md:col-span-3" },
-  { icon: Sparkles, title: "AI where it helps, never on the money", text: "AI only matches messy carrier names and picks between overlapping contracts. Every amount is checked by deterministic rules.", span: "md:col-span-3" },
+  { icon: Zap, title: "Contract-aware audit", text: "Rates, minimum charges, fuel surcharge revisions, GST slabs, totals, duplicates and billed weight against delivered weight, checked on every invoice." },
+  { icon: ClipboardCheck, title: "An exceptions queue that sorts itself", text: "Held invoices are ranked by risk and age, with the reason, the evidence and one-click approve, dispute or reject." },
+  { icon: Gavel, title: "Disputes and credit notes", text: "Send overcharges back, record the credit note or withdrawal, and see what each dispute recovered." },
+  { icon: ListChecks, title: "Bulk actions and filters", text: "Filter any list by date, carrier and status, then approve, re-audit or update many records at once." },
+  { icon: FileSpreadsheet, title: "Import from your ERP", text: "Enter invoices by hand or import CSV and JSON batches; export the approved list for your payment run." },
+  { icon: BarChart3, title: "Analytics that finance trusts", text: "Billed, approved, held and recovered value by month, carrier and lane, with the reasons invoices are held." },
 ];
 
 const steps: Array<[string, string, string]> = [
   ["01", "Add your master data", "Carriers, contracts with rate cards, shipments and bills of lading."],
-  ["02", "Send in invoices", "Enter one invoice or import a batch of up to 500 from your ERP."],
+  ["02", "Send in invoices", "Enter one at a time, or import a CSV or JSON file from your ERP."],
   ["03", "Let the audit run", "Clean invoices are approved; exceptions wait for a reviewer with the evidence."],
   ["04", "Resolve and pay", "Dispute overcharges, record credit notes and export what you owe."],
 ];
 
 const controls = [
-  { icon: Users, title: "Roles and approvals", text: "Viewers read, users enter invoices, managers decide exceptions and workspace admins manage the team. The API enforces every rule." },
+  { icon: Users, title: "Approval controls", text: "Only the reviewers you choose can release a held invoice or settle a dispute. The API enforces each permission, not just the screen." },
   { icon: KeyRound, title: "Single sign-on", text: "Connect your OpenID Connect provider and require it for your team. Multi-factor authentication stays with your provider." },
   { icon: Building2, title: "Isolated workspaces", text: "Every query is scoped to your workspace. Sessions are bound to it, so no request can reach another company's data." },
   { icon: History, title: "Complete audit trail", text: "Each check, decision, correction and dispute is stored with its time and the person or rule that made it." },
@@ -268,9 +275,9 @@ const controls = [
 const faqs: Array<[string, string]> = [
   ["Does AI decide what we pay?", "No. Every amount is checked by deterministic rules against your contract and delivery records. AI is used only to match a misspelt carrier name or to choose between two contracts that cover the same lane, and only from the options your data allows."],
   ["What do we need to get started?", "Your carriers, their contracts with rate cards, and the shipments and bills of lading the invoices refer to. You can add them in the app; invoices can be entered by hand or imported as CSV or JSON."],
-  ["Who can approve a held invoice?", "Managers and workspace admins. Users can enter and correct invoices, and viewers can read everything. Each decision is recorded with the reviewer's name and note."],
+  ["Who can approve a held invoice?", "The reviewers you choose. You decide what each person can do when you invite them, and every decision is recorded with the reviewer's name and note."],
   ["What happens to an overcharge?", "The invoice is held or disputed with the exact finding, for example GST at 18% on a 12% contract. When the carrier issues a credit note or withdraws the invoice, you record it and the recovered amount shows in Analytics."],
-  ["Can our auditors see the evidence?", "Yes. Give them viewer access: every invoice shows the contract row, shipment, delivery records and the full decision history."],
+  ["Can our auditors see the evidence?", "Yes. Invite them with read-only access: every invoice shows the contract row, shipment, delivery records and the full decision history."],
 ];
 
 /** True once `busy` has lasted `ms`: a sleeping free-plan backend needs about a minute to start. */
@@ -464,11 +471,11 @@ function ProductPreview() {
           </div>
           <div className="mt-4 grid grid-cols-3 gap-3">
             {[["Billed", "₹76.3L", "370 invoices"], ["Held for review", "₹4.1L", "38 exceptions"], ["Recovered", "₹1.9L", "credit notes"]].map(([label, value, note]) => (
-              <div key={label} className="rounded-xl border border-slate-200 bg-white p-3"><p className="text-[9px] uppercase tracking-wide text-slate-400">{label}</p><p className="mt-2 text-lg font-semibold sm:text-xl">{value}</p><p className="mt-1 text-[9px] text-emerald-600">{note}</p></div>
+              <div key={label} className="rounded-xl border border-line bg-white p-3"><p className="text-[9px] uppercase tracking-wide text-slate-400">{label}</p><p className="mt-2 text-lg font-semibold sm:text-xl">{value}</p><p className="mt-1 text-[9px] text-emerald-600">{note}</p></div>
             ))}
           </div>
           <div className="mt-4 grid gap-3 sm:grid-cols-[1.35fr_.65fr]">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="rounded-xl border border-line bg-white p-4">
               <div className="flex items-center justify-between"><p className="text-xs font-semibold">Daily intake</p><BarChart3 className="h-4 w-4 text-emerald-700" /></div>
               <div className="mt-5 flex h-24 items-end gap-1.5">{[42, 68, 54, 80, 64, 91, 76, 96, 82, 100, 70, 88].map((height, index) => <div key={index} className={`flex-1 rounded-t ${index === 11 ? "bg-forest-800" : "bg-emerald-100"}`} style={{ height: `${height}%` }} />)}</div>
             </div>

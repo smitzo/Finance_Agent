@@ -99,7 +99,7 @@ export function TeamPage() {
       {editable ? null : <Notice>{DEMO_READ_ONLY_NOTE}</Notice>}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[...ROLES].reverse().map((role) => (
-          <div key={role} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-forest-950">
+          <div key={role} className="rounded-2xl border border-line bg-white p-4 shadow-card dark:border-white/10 dark:shadow-none dark:bg-forest-950">
             <p className="text-sm font-semibold">{roleLabels[role]}</p>
             <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-zinc-400">{roleDescriptions[role]}</p>
           </div>

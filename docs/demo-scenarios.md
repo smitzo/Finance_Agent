@@ -7,7 +7,7 @@ The demo is deterministic, synthetic, tenant-scoped, and safe to remove independ
 | Cohort | Count | Purpose |
 |---|---:|---|
 | Deterministic baseline | 60 | Complete carrier, contract, shipment, BOL, and correctly calculated bill |
-| AI-assisted ambiguity | 40 | 20 known-carrier contract overlaps plus 20 fuzzy-carrier and contract-overlap cases |
+| AI-assisted ambiguity | 40 | 20 known-carrier contract overlaps plus 20 contract overlaps whose carrier name is printed differently (M/s, legal suffix, case, punctuation) and has no carrier ID |
 | Edge and control cases | 20 | Exact failures, missing evidence, boundary behavior, and special pricing shapes |
 
 Baseline and AI-assisted bills are dated across February to November 2025, with shipment and delivery a few days before each bill date, so analytics and date filters have a history. Every demo contract covers all of 2025, so the spread changes no outcome. The edge cases stay on 6 August 2025, after the July fuel-surcharge revision, because several of them depend on that date.
@@ -35,7 +35,7 @@ Synthetic IDs use `DEMO-` and `CAR-DEMO` prefixes. Contact addresses use reserve
 | Base-charge mismatch | 1 | Base differs from contracted calculation | Base-charge error |
 | Rate warning | 1 | Rate is 3.5% above contract | Held for review; overcharges beyond 0.25% are errors |
 | Underbilled weight | 1 | Billed weight is below BOL total | Warning, not overbilling dispute |
-| Unknown carrier | 1 | Explicit carrier ID absent from master data | Hard carrier error; dispute |
+| GST mismatch | 1 | GST charged at 18% on a contract row that sets 12% | GST error with the overcharge quantified; held for review |
 | Revised fuel surcharge | 1 | Revision is effective before bill date | Revised percentage accepted |
 | Minimum charge applied | 1 | Weight x rate is below contractual minimum | Minimum charge accepted |
 | Multiple BOLs | 1 | Two BOL weights support one bill | Aggregate weight accepted |
@@ -86,7 +86,7 @@ Without an OpenAI key, or when the model is unreachable:
 - all exact rules continue;
 - known-carrier overlapping contracts use the lowest-rate fallback;
 - carrier names that differ only in case, punctuation, `M/s` or legal suffixes still match;
-- genuinely fuzzy carrier names cannot be normalized and can become unknown-carrier disputes before contract selection;
+- genuinely fuzzy carrier names cannot be normalized and can become unknown-carrier disputes before contract selection (the demo's printed-name variants all resolve without the model, so the shared demo shows none);
 - explanations use deterministic fallback text.
 
 This degraded behavior is intentional and should be visible when interpreting demo outcomes.

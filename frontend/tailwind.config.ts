@@ -22,6 +22,11 @@ export default {
           800: "#173b33",
           700: "#245447",
         },
+        // Card edges on the #f4f7f6 page: slate-200 disappears against it.
+        line: {
+          DEFAULT: "#d3ddd9",
+          strong: "#bccac4",
+        },
         accent: {
           DEFAULT: "#34d399",
           hover: "#6ee7b7",
@@ -31,6 +36,8 @@ export default {
       },
       boxShadow: {
         glow: "0 24px 80px rgba(16, 185, 129, 0.18)",
+        card: "0 1px 2px rgba(7, 17, 15, 0.05), 0 8px 24px -12px rgba(7, 17, 15, 0.12)",
+        "card-hover": "0 2px 4px rgba(7, 17, 15, 0.06), 0 16px 32px -14px rgba(7, 17, 15, 0.18)",
       },
     },
   },

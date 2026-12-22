@@ -2,6 +2,7 @@ import { CheckCircle2, Download, FileJson, FilePlus2, FileSpreadsheet, RotateCcw
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
+import { InfoTip } from "../components/ui/InfoTip";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Tabs } from "../components/ui/Tabs";
@@ -268,7 +269,12 @@ function BatchImport() {
         <p className="mt-3 text-sm font-semibold">Drop a CSV or JSON file, or choose one</p>
         <p className="mt-1 max-w-lg text-xs text-slate-500 dark:text-zinc-400">One invoice per row. Dates may be YYYY-MM-DD or DD/MM/YYYY. Leave carrier_id empty if your ERP does not have it — the audit matches the carrier by name.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
-          <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => fileRef.current?.click()}>Choose file</Button>
+          <span className="inline-flex items-center gap-1">
+            <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => fileRef.current?.click()}>Choose file</Button>
+            <InfoTip label="Import limits">
+              Up to 1,000 invoices per file, as CSV or JSON exported from your ERP. Download the template for the expected columns.
+            </InfoTip>
+          </span>
           <Button variant="ghost" icon={<Download className="h-4 w-4" />} onClick={() => downloadText("freightflow-invoice-template.csv", toCsv(TEMPLATE_HEADERS, TEMPLATE_ROWS))}>Download CSV template</Button>
         </div>
         <input ref={fileRef} type="file" accept=".csv,.json,text/csv,application/json" className="hidden" onChange={onFile} />

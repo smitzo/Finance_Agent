@@ -52,7 +52,7 @@ DEMO_EDGE_SCENARIOS = (
     "base_charge_mismatch",
     "rate_warning",
     "underbilled_weight",
-    "unknown_carrier",
+    "gst_mismatch",
     "revised_fuel_surcharge",
     "minimum_charge_applied",
     "multiple_bols",
@@ -74,7 +74,7 @@ DEMO_SCENARIO_EXPECTATIONS = {
     "base_charge_mismatch": "Surface a base charge that does not equal the contracted calculation.",
     "rate_warning": "Hold a 3.5% rate overcharge for review instead of letting a tolerance absorb it.",
     "underbilled_weight": "Warn when billed weight is below BOL evidence rather than treating it as overbilling.",
-    "unknown_carrier": "Dispute an explicit carrier identifier that is not present in reference data.",
+    "gst_mismatch": "Hold GST charged at 18% against a contract that sets 12%, with the GST overcharge quantified.",
     "revised_fuel_surcharge": "Apply the revised surcharge percentage effective on the bill date.",
     "minimum_charge_applied": "Accept the contractual minimum charge when weight multiplied by rate is lower.",
     "multiple_bols": "Aggregate multiple BOL records before comparing delivered and billed weight.",
@@ -273,16 +273,19 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
         })
 
     base_llm_lanes = [
-        ("DEL-AGR", 12.20, 1040, carrier_ids[0], "Atlas Freight Demo"),
-        ("BOM-NAS", 11.40, 1180, carrier_ids[1], "Northline Demo Logistics"),
-        ("BLR-HUB", 10.60, 1260, carrier_ids[2], "Meridian Demo Transport"),
-        ("HYD-WGL", 9.90, 1340, carrier_ids[3], "Skyline Demo Cargo"),
-        ("PUN-GOA", 13.10, 1420, carrier_ids[0], "Atlas Demo Freight Services"),
-        ("CHN-MDU", 8.80, 1500, carrier_ids[1], "Northline Logistics Demo"),
-        ("KOL-RNC", 12.70, 1660, carrier_ids[2], "Meridian Transport Demo"),
-        ("AHM-UDA", 10.30, 1740, carrier_ids[3], "Skyline Cargo Demo"),
+        # Names as carriers print them: case, punctuation, M/s and legal
+        # suffixes differ. They resolve without a model, so the shared demo
+        # shows no unknown carriers when no model key is configured.
+        ("DEL-AGR", 12.20, 1040, carrier_ids[0], "M/s Demo Atlas Freight"),
+        ("BOM-NAS", 11.40, 1180, carrier_ids[1], "DEMO NORTHLINE LOGISTICS PVT LTD"),
+        ("BLR-HUB", 10.60, 1260, carrier_ids[2], "Demo Meridian Transport Pvt. Ltd."),
+        ("HYD-WGL", 9.90, 1340, carrier_ids[3], "Demo Skyline Cargo LLP"),
+        ("PUN-GOA", 13.10, 1420, carrier_ids[0], "Demo Atlas Freight Private Limited"),
+        ("CHN-MDU", 8.80, 1500, carrier_ids[1], "M/S. Demo Northline Logistics"),
+        ("KOL-RNC", 12.70, 1660, carrier_ids[2], "DEMO MERIDIAN TRANSPORT CO."),
+        ("AHM-UDA", 10.30, 1740, carrier_ids[3], "Demo Skyline Cargo Pvt Ltd"),
         ("LKO-VNS", 7.70, 1820, carrier_ids[0], "Demo Atlas Freight Co"),
-        ("IND-UJN", 8.40, 1900, carrier_ids[1], "Demo Northline Freight"),
+        ("IND-UJN", 8.40, 1900, carrier_ids[1], "Demo-Northline Logistics Ltd"),
     ]
     llm_lanes = [
         (f"{lane}-{idx + 1:03d}", _money(rate + (idx % 4) * 0.2), weight + (idx % 6) * 40, carrier_id, fuzzy_name)
@@ -348,7 +351,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "status": "delivered",
             "total_weight_kg": weight,
             "notes": (
-                "Demo AI path shipment with fuzzy carrier normalization"
+                "Demo AI path shipment with a carrier name as the carrier prints it"
                 if requires_fuzzy_carrier else
                 "Demo AI path shipment with known carrier and overlapping contracts"
             ),
@@ -380,7 +383,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "demo_category": "llm",
             "demo_kind": "fuzzy_carrier_and_contract" if requires_fuzzy_carrier else "contract_ambiguity",
             "demo_expectation": (
-                "Normalize the fuzzy carrier name, then resolve the overlapping contract."
+                "Match the carrier name as printed (M/s, legal suffix, case), then resolve the overlapping contract."
                 if requires_fuzzy_carrier else
                 "Resolve two overlapping contracts; use the closest-rate fallback when no model provider is configured."
             ),
@@ -417,8 +420,8 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
         if kind == "rate_warning" else
         ("PUN-UNDER", 9.20, 750, carrier_ids[2], kind)
         if kind == "underbilled_weight" else
-        ("CHN-UNK", 8.20, 1040, carrier_ids[3], kind)
-        if kind == "unknown_carrier" else
+        ("CHN-GST", 8.20, 1040, carrier_ids[3], kind)
+        if kind == "gst_mismatch" else
         ("KOL-REV", 8.90, 1160, carrier_ids[0], kind)
         if kind == "revised_fuel_surcharge" else
         ("AHM-MINC", 9.00, 40, carrier_ids[1], kind)
@@ -480,6 +483,9 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
         }
         if anomaly_kind == "minimum_weight_not_met":
             rate_row["min_weight_kg"] = 1000
+        if anomaly_kind == "gst_mismatch":
+            # The bill charges the default 18%; this contract sets 12%.
+            rate_row["gst_percent"] = 12
         if anomaly_kind == "revised_fuel_surcharge":
             rate_row.update({
                 "revised_on": "2025-07-01",
@@ -489,7 +495,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             rate_row.pop("rate_per_kg")
             rate_row.update({"unit": "FTL", "rate_per_unit": 5000.00})
 
-        has_contract = anomaly_kind not in {"no_matching_contract", "unknown_carrier"}
+        has_contract = anomaly_kind != "no_matching_contract"
         if has_contract:
             contracts.append({
                 "tenant_id": tenant_id,
@@ -502,21 +508,19 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
                 "rate_card": [rate_row],
             })
 
-        has_shipment = anomaly_kind != "unknown_carrier"
-        if has_shipment:
-            shipments.append({
-                "tenant_id": tenant_id,
-                "id": shipment_id,
-                "carrier_id": carrier_id,
-                "contract_id": contract_id if has_contract else None,
-                "lane": lane,
-                "shipment_date": "2025-08-01",
-                "status": "delivered",
-                "total_weight_kg": bol_weight,
-                "notes": f"Demo edge-case shipment: {anomaly_kind}",
-            })
+        shipments.append({
+            "tenant_id": tenant_id,
+            "id": shipment_id,
+            "carrier_id": carrier_id,
+            "contract_id": contract_id if has_contract else None,
+            "lane": lane,
+            "shipment_date": "2025-08-01",
+            "status": "delivered",
+            "total_weight_kg": bol_weight,
+            "notes": f"Demo edge-case shipment: {anomaly_kind}",
+        })
 
-        has_bol = has_shipment and anomaly_kind != "missing_bol"
+        has_bol = anomaly_kind != "missing_bol"
         if has_bol:
             if anomaly_kind == "multiple_bols":
                 first_weight = _money(bol_weight * 0.4)
@@ -543,8 +547,6 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             # the relational unique constraint while still proving duplicate
             # lookup after carrier normalization.
             bill_carrier_id = carrier_id if duplicate_occurrence == 1 else None
-        elif anomaly_kind == "unknown_carrier":
-            bill_carrier_id = f"CAR-DEMO-{demo_scope}-UNKNOWN"
         freight_bills.append({
             "tenant_id": tenant_id,
             "id": bill_id,
@@ -552,7 +554,7 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
             "carrier_name": carrier_name,
             "bill_number": "DEMO/ANOM/DUP" if anomaly_kind == "duplicate_number" else f"DEMO/ANOM/{offset:03d}",
             "bill_date": "2025-08-06",
-            "shipment_reference": None if anomaly_kind in {"missing_shipment_reference", "unknown_carrier"} else shipment_id,
+            "shipment_reference": None if anomaly_kind == "missing_shipment_reference" else shipment_id,
             "lane": lane,
             "billed_weight_kg": weight,
             "rate_per_kg": billed_rate,

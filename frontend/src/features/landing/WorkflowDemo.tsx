@@ -1,197 +1,193 @@
-import { Check, CheckCircle2, CircleAlert, FileText, LoaderCircle, Play, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
+import { Check, ChevronDown, LoaderCircle, Play, RotateCcw, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { focusRing } from "../../components/ui/Button";
-import {
-  demoBatchBills,
-  demoScenarios,
-  processDemoBill,
-  type DemoBillInput,
-  type DemoRun,
-  type DemoScenario,
-  type DemoStage,
-} from "../../demo/demoEngine";
+import { auditInvoice, demoInvoices, rupees, summarize, type DemoOutcome, type DemoResult } from "../../demo/demoEngine";
 
 /**
- * The landing page's interactive demo: pick a sample invoice, run the audit and
- * watch the same steps the product takes. Runs entirely in the browser on
- * sample data; nothing is sent to the API.
+ * The landing page's interactive demo: one click audits a small batch of
+ * sample invoices in the browser, then every result can be opened to see its
+ * checks. Nothing is sent to the API.
  */
 
-const stageCopy: Record<DemoStage["id"], { title: string; skipped?: string }> = {
-  intake: { title: "Invoice received" },
-  queue: { title: "Queued for audit" },
-  graph: { title: "Evidence matched" },
-  rules: { title: "Financial checks" },
-  model: { title: "AI assist", skipped: "Not needed" },
-  decision: { title: "Decision" },
-  persist: { title: "Recorded in audit trail" },
+const outcomeCopy: Record<DemoOutcome, { label: string; badge: string; next: string }> = {
+  approved: { label: "Approved", badge: "bg-emerald-100 text-emerald-800", next: "Goes straight into the payment file." },
+  held: { label: "Held for review", badge: "bg-amber-100 text-amber-900", next: "Waits in the Exceptions queue with this evidence until a reviewer decides." },
+  disputed: { label: "Disputed", badge: "bg-orange-100 text-orange-900", next: "Sent back to the carrier; stays in Disputes until a credit note or withdrawal is recorded." },
+  rejected: { label: "Rejected", badge: "bg-rose-100 text-rose-800", next: "Never reaches payment; the reason stays on record." },
 };
 
-const decisionCopy: Record<DemoRun["decision"], { label: string; tone: string; icon: typeof CheckCircle2; next: string }> = {
-  auto_approve: { label: "Approved automatically", tone: "border-emerald-300 bg-emerald-50 text-emerald-950", icon: CheckCircle2, next: "Goes straight to the payment file." },
-  flag: { label: "Held for review", tone: "border-amber-300 bg-amber-50 text-amber-950", icon: CircleAlert, next: "Waits in the Exceptions queue with the evidence a reviewer needs." },
-  dispute: { label: "Disputed with the carrier", tone: "border-orange-300 bg-orange-50 text-orange-950", icon: CircleAlert, next: "Moves to Disputes until a credit note or withdrawal is recorded." },
-  reject: { label: "Rejected", tone: "border-rose-300 bg-rose-50 text-rose-950", icon: XCircle, next: "Never reaches payment; the reason stays on record." },
-};
-
-function sampleFor(scenario: DemoScenario): DemoBillInput {
-  return demoBatchBills.find((bill) => bill.demo_scenario === scenario.id) ?? demoBatchBills[0];
-}
-
-const rupees = (value: number) => `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const STEP_MS = 260;
 
 export function WorkflowDemo() {
-  const [scenarioId, setScenarioId] = useState(demoScenarios[0].id);
-  const [visible, setVisible] = useState(0);
-  const [running, setRunning] = useState(false);
+  const results = useMemo(() => demoInvoices.map(auditInvoice), []);
+  const summary = useMemo(() => summarize(results), [results]);
+  // How many invoices have been audited so far; -1 before the first run.
+  const [audited, setAudited] = useState(-1);
+  const [open, setOpen] = useState<string | null>(null);
   const token = useRef(0);
-  const scenario = demoScenarios.find((item) => item.id === scenarioId) ?? demoScenarios[0];
-  const bill = sampleFor(scenario);
-  const run = useMemo(() => processDemoBill(bill, scenario), [bill, scenario]);
-  const total = run.stages.length;
-  const done = visible >= total;
+  const running = audited >= 0 && audited < results.length;
+  const done = audited === results.length;
 
   useEffect(() => () => {
     token.current += 1;
   }, []);
 
-  function choose(id: DemoScenario["id"]) {
-    token.current += 1;
-    setScenarioId(id);
-    setVisible(0);
-    setRunning(false);
-  }
-
-  async function start() {
+  async function run() {
     const mine = token.current + 1;
     token.current = mine;
-    setVisible(0);
-    setRunning(true);
+    setOpen(null);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    for (let step = 1; step <= total; step += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, reduced ? 0 : step === 1 ? 200 : 420));
+    for (let count = reduced ? results.length : 0; count <= results.length; count += 1) {
       if (token.current !== mine) return;
-      setVisible(step);
+      setAudited(count);
+      if (count < results.length) await new Promise((resolve) => window.setTimeout(resolve, STEP_MS));
     }
-    setRunning(false);
+    // Open the first invoice that needs attention, so the evidence is one glance away.
+    setOpen(results.find((item) => item.outcome !== "approved")?.invoice.number ?? null);
   }
 
-  const decision = decisionCopy[run.decision];
-  const DecisionIcon = decision.icon;
-  const problems = run.findings.filter((item) => item.severity !== "ok");
-  const passes = run.findings.filter((item) => item.severity === "ok");
-
   return (
-    <div className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-[0_30px_80px_rgba(7,17,15,.08)]">
-      <div className="flex flex-col gap-4 border-b border-slate-200 bg-slate-50/70 p-5 md:flex-row md:items-center md:justify-between md:p-6">
-        <div>
+    <div className="overflow-hidden rounded-2xl border border-line bg-white">
+      <div className="flex flex-col gap-5 border-b border-slate-200 p-5 md:flex-row md:items-center md:justify-between md:p-7">
+        <div className="max-w-xl">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Try it</p>
-          <h3 className="mt-1 text-xl font-semibold tracking-tight">Pick a sample invoice and run the audit</h3>
-        </div>
-        <p className="max-w-sm text-xs leading-5 text-slate-500">Sample data, processed in your browser. In your workspace the same checks run on your own contracts and shipments.</p>
-      </div>
-
-      <div className="grid lg:grid-cols-[300px_1fr]">
-        <div role="radiogroup" aria-label="Sample invoices" className="grid content-start gap-2 border-b border-slate-200 p-4 lg:border-b-0 lg:border-r">
-          {demoScenarios.map((item) => {
-            const selected = item.id === scenarioId;
-            return (
-              <button
-                key={item.id}
-                role="radio"
-                aria-checked={selected}
-                onClick={() => choose(item.id)}
-                className={`rounded-2xl border p-3.5 text-left transition ${focusRing} ${selected ? "border-forest-800 bg-forest-800 text-white" : "border-slate-200 bg-white hover:border-emerald-300 hover:bg-emerald-50/40"}`}
-              >
-                <span className={`text-[10px] font-bold uppercase tracking-[0.14em] ${selected ? "text-accent" : "text-emerald-700"}`}>{item.eyebrow}</span>
-                <span className="mt-1 block text-sm font-semibold">{item.name}</span>
-                <span className={`mt-1 block text-xs leading-5 ${selected ? "text-white/65" : "text-slate-500"}`}>{item.description}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="grid min-w-0 content-start gap-5 p-5 md:p-6">
-          <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700"><FileText className="h-5 w-5" /></span>
-              <div className="min-w-0">
-                <p className="truncate font-semibold">{bill.bill_number}</p>
-                <p className="truncate text-xs text-slate-500">{bill.carrier_name} · {bill.lane} · {bill.billed_weight_kg.toLocaleString("en-IN")} kg</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="text-lg font-semibold tabular-nums">{rupees(bill.total_amount)}</span>
-              <button
-                onClick={start}
-                disabled={running}
-                className={`inline-flex h-10 items-center gap-2 rounded-xl bg-forest-800 px-4 text-sm font-semibold text-white transition hover:bg-forest-700 disabled:opacity-70 ${focusRing}`}
-              >
-                {running ? <LoaderCircle className="h-4 w-4 animate-spin" /> : done ? <RotateCcw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                {running ? "Auditing" : done ? "Run again" : "Run audit"}
-              </button>
-            </div>
-          </div>
-
-          <ol className="grid gap-2 sm:grid-cols-4 xl:grid-cols-7" aria-label="Audit steps">
-            {run.stages.map((stage, index) => {
-              const complete = visible > index;
-              const active = running && visible === index;
-              const copy = stageCopy[stage.id];
-              return (
-                <li
-                  key={stage.id}
-                  className={`rounded-xl border p-3 transition ${complete ? (stage.skipped ? "border-slate-200 bg-slate-50" : "border-emerald-200 bg-emerald-50/70") : active ? "border-amber-300 bg-amber-50" : "border-slate-200 opacity-60"}`}
-                >
-                  <span className={`grid h-6 w-6 place-items-center rounded-full text-[11px] font-bold ${complete && !stage.skipped ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-600"}`}>
-                    {complete && !stage.skipped ? <Check className="h-3.5 w-3.5" /> : index + 1}
-                  </span>
-                  <p className="mt-2 text-xs font-semibold leading-4">{copy.title}</p>
-                  <p className="mt-0.5 text-[11px] leading-4 text-slate-500">{complete && stage.skipped ? copy.skipped ?? "Skipped" : complete ? "Done" : "Waiting"}</p>
-                </li>
-              );
-            })}
-          </ol>
-
-          <div className="grid gap-5 xl:grid-cols-2" aria-live="polite">
-            <section className={`rounded-2xl border border-slate-200 p-4 transition-opacity ${visible >= 4 ? "opacity-100" : "opacity-40"}`}>
-              <h4 className="text-sm font-semibold">What the audit found</h4>
-              {visible >= 4 ? (
-                <ul className="mt-3 grid gap-2">
-                  {[...problems, ...passes].slice(0, 6).map((item) => (
-                    <li key={item.code} className="flex gap-2.5 text-xs leading-5">
-                      {item.severity === "error" ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" /> : item.severity === "warn" ? <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />}
-                      <span className="text-slate-700">{item.message}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-3 text-xs text-slate-500">Run the audit to see each check against the contract, shipment and proof of delivery.</p>
-              )}
-            </section>
-
-            <section className={`rounded-2xl border p-4 transition-all ${visible >= 6 ? decision.tone : "border-slate-200 opacity-40"}`}>
-              <h4 className="text-sm font-semibold">Outcome</h4>
-              {visible >= 6 ? (
-                <>
-                  <p className="mt-3 flex items-center gap-2 text-lg font-semibold"><DecisionIcon className="h-5 w-5" /> {decision.label}</p>
-                  <p className="mt-2 text-xs leading-5 opacity-80">{run.explanation}</p>
-                  <div className="mt-4 flex items-center justify-between border-t border-current/10 pt-3 text-xs">
-                    <span>{decision.next}</span>
-                    <span className="shrink-0 pl-3 font-semibold tabular-nums">{Math.round(run.confidence * 100)}% confidence</span>
-                  </div>
-                </>
-              ) : (
-                <p className="mt-3 text-xs text-slate-500">Clean invoices are approved; anything else is held, disputed or rejected with its reason.</p>
-              )}
-            </section>
-          </div>
-
-          <p className="flex items-center gap-2 text-[11px] text-slate-500">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" /> Money checks are deterministic. AI only helps match carrier names and choose between overlapping contracts.
+          <h3 className="mt-1 text-xl font-semibold tracking-tight md:text-2xl">Audit a week of carrier invoices</h3>
+          <p className="mt-1.5 text-sm leading-6 text-slate-600">
+            {results.length} sample invoices from four carriers, checked in your browser against sample contracts and proof of delivery.
           </p>
         </div>
+        <button
+          onClick={run}
+          disabled={running}
+          className={`inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-forest-800 px-6 text-sm font-semibold text-white transition hover:bg-forest-700 disabled:opacity-80 ${focusRing}`}
+        >
+          {running ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : done ? <RotateCcw className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+          {running ? "Auditing…" : done ? "Run again" : `Audit ${results.length} invoices`}
+        </button>
       </div>
+
+      <div className="h-1 bg-slate-100" aria-hidden>
+        <div className="h-full bg-emerald-500 transition-[width] duration-200 ease-out motion-reduce:transition-none" style={{ width: `${(Math.max(audited, 0) / results.length) * 100}%` }} />
+      </div>
+
+      <dl className="grid grid-cols-2 border-b border-slate-200 lg:grid-cols-4" aria-live="polite">
+        <Stat label="Billed" value={rupees(summary.billed)} note={`${results.length} invoices`} />
+        <Stat label="Approved" value={done ? rupees(summary.approved.value) : "—"} note={done ? `${summary.approved.count} clean invoices` : "after the audit"} tone="good" />
+        <Stat label="Held back" value={done ? rupees(summary.heldBack.value) : "—"} note={done ? `${summary.heldBack.count} invoices need attention` : "after the audit"} tone="warn" />
+        <Stat label="Overcharges stopped" value={done ? rupees(summary.stopped) : "—"} note={done ? "before payment" : "after the audit"} tone="strong" />
+      </dl>
+
+      <div className="hidden grid-cols-[1.4fr_1fr_.8fr_1.5fr_.9fr_24px] gap-6 border-b border-slate-200 bg-slate-50/70 px-6 py-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 lg:grid">
+        <span>Invoice</span><span>Lane</span><span className="pr-4 text-right">Amount</span><span>Finding</span><span>Outcome</span><span />
+      </div>
+      <ul className="divide-y divide-slate-200">
+        {results.map((result, index) => (
+          <ResultRow
+            key={result.invoice.number}
+            result={result}
+            state={index < audited ? "done" : running && index === audited ? "checking" : "waiting"}
+            open={open === result.invoice.number}
+            onToggle={() => setOpen((current) => (current === result.invoice.number ? null : result.invoice.number))}
+          />
+        ))}
+      </ul>
+
+      <p className="flex items-start gap-2 border-t border-slate-200 bg-slate-50/70 px-6 py-4 text-xs leading-5 text-slate-600">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        Rules check every amount. AI only picks between overlapping contracts and reads messy carrier names. In your workspace the same checks run on your own contracts and shipments.
+      </p>
     </div>
+  );
+}
+
+function Stat({ label, value, note, tone }: { label: string; value: string; note: string; tone?: "good" | "warn" | "strong" }) {
+  const color = value === "—" ? "text-slate-300" : tone === "good" ? "text-emerald-700" : tone === "warn" ? "text-amber-700" : tone === "strong" ? "text-forest-800" : "text-slate-950";
+  return (
+    <div className="border-slate-200 px-5 py-4 even:border-l md:px-6 lg:border-l lg:first:border-l-0">
+      <dt className="text-xs font-medium text-slate-500">{label}</dt>
+      <dd className={`mt-1 text-xl font-semibold tabular-nums tracking-tight md:text-2xl ${color}`}>{value}</dd>
+      <dd className="mt-0.5 text-xs text-slate-500">{note}</dd>
+    </div>
+  );
+}
+
+function ResultRow({ result, state, open, onToggle }: { result: DemoResult; state: "waiting" | "checking" | "done"; open: boolean; onToggle: () => void }) {
+  const { invoice } = result;
+  const outcome = outcomeCopy[result.outcome];
+  const panelId = `demo-${invoice.number.replace(/\W/g, "-")}`;
+  const done = state === "done";
+
+  const finding = done ? (
+    <span className="min-w-0">
+      <span className={`block text-sm font-medium lg:truncate ${result.outcome === "approved" ? "text-slate-700" : "text-slate-950"}`}>
+        {result.usedAi ? <><Sparkles className="mr-1 inline h-3.5 w-3.5 -translate-y-px text-emerald-600" aria-hidden /><span className="sr-only">AI assisted: </span></> : null}
+        {result.headline}
+      </span>
+      {result.impact > 0 ? <span className="block text-xs font-semibold tabular-nums text-rose-700">{rupees(result.impact)} {result.outcome === "rejected" ? "blocked" : "overcharged"}</span> : null}
+    </span>
+  ) : (
+    <span className="flex items-center gap-2 text-sm text-slate-400">
+      {state === "checking" ? <><LoaderCircle className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> Checking…</> : "Not audited yet"}
+    </span>
+  );
+
+  const badge = done
+    ? <span className={`inline-flex w-fit items-center rounded-full px-2.5 py-1 text-xs font-semibold ${outcome.badge}`}>{outcome.label}</span>
+    : <span className="inline-flex w-fit rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-400">Waiting</span>;
+
+  return (
+    <li className={state === "checking" ? "bg-amber-50/50" : open ? "bg-slate-50/60" : undefined}>
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={!done}
+        aria-expanded={done ? open : undefined}
+        aria-controls={done ? panelId : undefined}
+        className={`grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-5 py-4 text-left transition enabled:hover:bg-slate-50 md:px-6 lg:grid-cols-[1.4fr_1fr_.8fr_1.5fr_.9fr_24px] lg:gap-x-6 ${focusRing} focus-visible:ring-inset`}
+      >
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-semibold text-slate-950">{invoice.number}</span>
+          <span className="block truncate text-xs text-slate-500">{invoice.carrier}<span className="lg:hidden"> · {invoice.lane}</span></span>
+        </span>
+        <span className="hidden truncate text-sm text-slate-600 lg:block">{invoice.lane}</span>
+        <span className="text-right text-sm font-semibold tabular-nums text-slate-950 lg:pr-4">{rupees(invoice.total)}</span>
+        <span className="min-w-0 lg:order-none">{finding}</span>
+        <span className="flex items-center justify-end gap-3 lg:contents">
+          {badge}
+          <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition motion-reduce:transition-none ${open ? "rotate-180" : ""} ${done ? "" : "opacity-0"}`} aria-hidden />
+        </span>
+      </button>
+      {done && open ? (
+        <div id={panelId} className="px-5 pb-5 md:px-6">
+          <div className="grid gap-4 rounded-2xl border border-line bg-white p-4 md:grid-cols-[1fr_.8fr] md:p-5">
+            <ul className="grid gap-2.5" aria-label={`Checks for ${invoice.number}`}>
+              {result.checks.map((check) => (
+                <li key={check.label} className="flex gap-3 text-sm leading-5">
+                  <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full ${check.ok ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}>
+                    {check.ok ? <><Check className="h-3 w-3" aria-hidden /><span className="sr-only">Passed:</span></> : <><X className="h-3 w-3" aria-hidden /><span className="sr-only">Failed:</span></>}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="font-semibold text-slate-900">{check.label}</span>
+                    <span className="text-slate-600"> · {check.detail}</span>
+                    {check.impact ? <span className="block text-xs font-semibold tabular-nums text-rose-700">{rupees(check.impact)} {check.label === "Duplicate" ? "would be paid twice" : "overcharged, incl. fuel surcharge and GST"}</span> : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="grid content-start gap-3 rounded-xl bg-slate-50 p-4 text-sm">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">What happens next</p>
+              <p className="flex items-center gap-2 font-semibold text-slate-950"><span className={`rounded-full px-2.5 py-1 text-xs ${outcome.badge}`}>{outcome.label}</span></p>
+              <p className="leading-6 text-slate-600">{outcome.next}</p>
+              {result.impact > 0 ? (
+                <p className="border-t border-slate-200 pt-3 text-slate-600">
+                  <span className="block text-xs">{result.outcome === "rejected" ? "Kept out of the payment run" : "Overcharge stopped"}</span>
+                  <span className="text-lg font-semibold tabular-nums text-slate-950">{rupees(result.impact)}</span>
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </li>
   );
 }
