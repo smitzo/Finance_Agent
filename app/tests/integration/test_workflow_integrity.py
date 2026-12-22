@@ -192,3 +192,46 @@ async def test_reaudit_requeues_only_idle_pending_bills(tenant):
             fb = await reset_for_reaudit(db, bill_id, tenant_id, actor="alice")
             await db.commit()
             assert fb.status.value == "pending" and fb.decision is None
+
+
+@pytest.mark.asyncio
+async def test_duplicate_matching_keeps_ingest_and_audit_eligibility_separate(tenant):
+    from app.db.session import AsyncSessionLocal
+    from app.services.audit_context import load_audit_context
+    from app.services.freight_service import find_duplicate_bill
+
+    tenant_id, scope = tenant
+    now = datetime(2025, 6, 10)
+    rejected = await _bill(tenant_id, scope, "1", 100, "INV/1", now, "rejected")
+    current = await _bill(tenant_id, scope, "2", 100, "inv-1", now + timedelta(minutes=1))
+    name = "  KONKAN Roadways Pvt Ltd "
+    async with AsyncSessionLocal() as db:
+        match = await find_duplicate_bill(db, tenant_id, "inv 1", None, name, exclude_bill_id=current)
+        assert match.id == rejected
+        assert await find_duplicate_bill(db, tenant_id, "inv 1", "other", name) is None
+        context = await load_audit_context(db, tenant_id, current, {"bill_number": "inv-1", "carrier_name": name}, None)
+        assert context.duplicate_bill_ids == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["id", "printed_name", "unknown_id"])
+async def test_context_reads_carrier_once_and_only_matches_names_without_an_id(tenant, monkeypatch, source):
+    from unittest.mock import AsyncMock
+
+    from app.agent.agent import load_context
+    from app.services import audit_context
+
+    tenant_id, scope = tenant
+    carrier_id = f"{scope}-CAR"
+    bill = {"carrier_name": "Konkan Roadways Pvt Ltd"}
+    if source != "printed_name":
+        bill["carrier_id"] = carrier_id if source == "id" else "unknown"
+    lookup = AsyncMock(wraps=audit_context.get_carrier)
+    monkeypatch.setattr(audit_context, "get_carrier", lookup)
+    result = await load_context({"bill": bill, "tenant_id": tenant_id, "bill_id": "context-test"})
+    lookup.assert_awaited_once()
+    if source == "unknown_id":
+        assert result["carrier"] is None
+    else:
+        assert result["carrier"]["id"] == carrier_id
+    assert any(e["event"] == "carrier_name_matched" for e in result["audit"]) == (source == "printed_name")

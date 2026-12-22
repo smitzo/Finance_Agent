@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "r
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { InfoTip } from "../components/ui/InfoTip";
-import { Card, CardBody, CardHeader } from "../components/ui/Card";
+import { Card, CardBody } from "../components/ui/Card";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Tabs } from "../components/ui/Tabs";
 import { useToast } from "../context/ToastContext";

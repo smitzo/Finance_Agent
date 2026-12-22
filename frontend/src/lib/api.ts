@@ -19,6 +19,7 @@ import type {
   HealthStatus,
   Metrics,
   Page,
+  RecordQuery,
   PartnerFirm,
   PartnerInput,
   ReviewDecision,
@@ -263,14 +264,13 @@ export const api = {
   // Carriers
   carriers: (query: { q?: string; status?: string; limit?: number; offset?: number; date_from?: string; date_to?: string } = {}) =>
     request<Page<Carrier>>("/carriers", { query }),
-  carrier: (id: string) => request<Carrier>(`/carriers/${encodeURIComponent(id)}`),
   createCarrier: (input: CarrierInput) => request<Carrier>("/carriers", { method: "POST", body: input }),
   updateCarrier: (id: string, input: Partial<CarrierInput>) =>
     request<Carrier>(`/carriers/${encodeURIComponent(id)}`, { method: "PATCH", body: input }),
   deleteCarrier: (id: string) => request<void>(`/carriers/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // Contracts
-  contracts: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number; date_from?: string; date_to?: string } = {}) =>
+  contracts: (query: RecordQuery = {}) =>
     request<Page<Contract>>("/contracts", { query }),
   contract: (id: string) => request<Contract>(`/contracts/${encodeURIComponent(id)}`),
   createContract: (input: ContractInput) => request<Contract>("/contracts", { method: "POST", body: input }),
@@ -279,7 +279,7 @@ export const api = {
   deleteContract: (id: string) => request<void>(`/contracts/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // Shipments and BOLs
-  shipments: (query: { carrier_id?: string; status?: string; q?: string; limit?: number; offset?: number; date_from?: string; date_to?: string } = {}) =>
+  shipments: (query: RecordQuery = {}) =>
     request<Page<Shipment>>("/shipments", { query }),
   shipment: (id: string) => request<ShipmentDetail>(`/shipments/${encodeURIComponent(id)}`),
   createShipment: (input: ShipmentInput) => request<ShipmentDetail>("/shipments", { method: "POST", body: input }),

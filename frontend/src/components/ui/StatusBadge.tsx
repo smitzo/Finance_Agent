@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, CircleDashed, Clock3, LoaderCircle, OctagonX, ShieldAlert, XCircle } from "lucide-react";
+import { CheckCircle2, CircleDashed, Clock3, LoaderCircle, OctagonX, ShieldAlert, XCircle } from "lucide-react";
 import type { BillStatus } from "../../types";
 import { Badge, type BadgeTone } from "./Badge";
 
@@ -28,10 +28,4 @@ export function StatusBadge({ status }: { status: string }) {
       {entry.label}
     </Badge>
   );
-}
-
-export function SeverityBadge({ severity }: { severity: string }) {
-  if (severity === "error") return <Badge tone="danger"><XCircle className="h-3 w-3" />Error</Badge>;
-  if (severity === "warn") return <Badge tone="warn"><AlertTriangle className="h-3 w-3" />Warning</Badge>;
-  return <Badge tone="good"><CheckCircle2 className="h-3 w-3" />Passed</Badge>;
 }

@@ -8,11 +8,10 @@ PostgreSQL, so a stale projection never changes a decision.
 
 from __future__ import annotations
 
-import logging
 import re
 import uuid
 from datetime import date
-from typing import Literal
+from typing import Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -20,7 +19,7 @@ from sqlalchemy import Text, and_, case, cast, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.rules import parse_bill_date
+from app.api.dates import date_param, date_range, iso_date
 from app.auth import AuthenticatedUser, current_tenant, require_manager, require_user, require_workspace_owner
 from app.config import get_settings
 from app.db.session import get_db
@@ -35,9 +34,8 @@ from app.models.db_models import (
     Shipment,
 )
 from app.services.bill_views import bill_summary
-from app.services.graph_service import deferred_graph_refresh, get_graph_service, graph_refresh_deferred
+from app.services.graph_service import deferred_graph_refresh, refresh_graph
 
-logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Records"])
 settings = get_settings()
 
@@ -58,10 +56,7 @@ def page(items: list, total: int, limit: int, offset: int) -> dict:
 def _iso(value: str | None, field: str) -> str | None:
     if value in (None, ""):
         return None
-    parsed = parse_bill_date(value)
-    if parsed is None:
-        raise ValueError(f"{field} must be a date (YYYY-MM-DD)")
-    return parsed.isoformat()
+    return iso_date(value, f"{field} must be a date (YYYY-MM-DD)")
 
 
 def _record_id(value: str | None) -> str | None:
@@ -84,37 +79,28 @@ def _new_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8].upper()}"
 
 
-async def refresh_graph(db: AsyncSession, tenant_id: str) -> None:
-    if graph_refresh_deferred():
-        return
-    try:
-        await get_graph_service().build(db, tenant_id)
-    except Exception as exc:  # projection only; PostgreSQL already holds the change
-        logger.warning("Graph projection refresh failed for %s: %s", tenant_id, exc)
-
-
 def _conflict(what: str, dependants: dict[str, int]) -> HTTPException:
     parts = [f"{count} {name}" for name, count in dependants.items() if count]
     return HTTPException(status_code=409, detail=f"{what} is still used by {', '.join(parts)}; remove or reassign them first")
 
 
-def _date_param(value: str | None, name: str) -> str | None:
-    if not value:
-        return None
-    parsed = parse_bill_date(value)
-    if parsed is None:
-        raise HTTPException(status_code=422, detail=f"{name} must be a date (YYYY-MM-DD)")
-    return parsed.isoformat()
+_Record = TypeVar("_Record", Carrier, CarrierContract, Shipment, BillOfLading, PartnerFirm)
+_RECORD_LABELS = {
+    Carrier: "Carrier",
+    CarrierContract: "Contract",
+    Shipment: "Shipment",
+    BillOfLading: "BOL",
+    PartnerFirm: "Partner firm",
+}
 
 
-def _date_range(column, date_from: str | None, date_to: str | None) -> list:
-    """Conditions for an ISO date string column inside [date_from, date_to]."""
-    conditions = []
-    if start := _date_param(date_from, "date_from"):
-        conditions.append(column >= start)
-    if end := _date_param(date_to, "date_to"):
-        conditions.append(column <= end)
-    return conditions
+async def _tenant_record(db: AsyncSession, tenant_id: str, model: type[_Record], record_id: str) -> _Record:
+    row = (await db.execute(
+        select(model).where(model.tenant_id == tenant_id, model.id == record_id)
+    )).scalars().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"{_RECORD_LABELS[model]} {record_id} not found")
+    return row
 
 
 async def _count(db: AsyncSession, model, *conditions) -> int:
@@ -165,7 +151,7 @@ def carrier_row(c: Carrier, contract_count=0, shipment_count=0, bill_count=0, op
 
 
 async def _carrier_with_counts(db: AsyncSession, tenant_id: str, carrier_id: str) -> dict:
-    carrier = await _tenant_carrier(db, tenant_id, carrier_id)
+    carrier = await _tenant_record(db, tenant_id, Carrier, carrier_id)
     return carrier_row(
         carrier,
         await _count(db, CarrierContract, CarrierContract.tenant_id == tenant_id, CarrierContract.carrier_id == carrier_id),
@@ -174,13 +160,6 @@ async def _carrier_with_counts(db: AsyncSession, tenant_id: str, carrier_id: str
         await _count(db, FreightBill, FreightBill.tenant_id == tenant_id, FreightBill.carrier_id == carrier_id,
                      FreightBill.status.in_(OPEN_EXCEPTION_STATUSES)),
     )
-
-
-async def _tenant_carrier(db: AsyncSession, tenant_id: str, carrier_id: str) -> Carrier:
-    row = (await db.execute(select(Carrier).where(Carrier.tenant_id == tenant_id, Carrier.id == carrier_id))).scalars().first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Carrier {carrier_id} not found")
-    return row
 
 
 @router.get("/carriers")
@@ -200,7 +179,7 @@ async def list_carriers(
         conditions.append(or_(Carrier.name.ilike(like), Carrier.carrier_code.ilike(like), Carrier.id.ilike(like)))
     if status:
         conditions.append(Carrier.status == status)
-    conditions += _date_range(Carrier.onboarded_on, date_from, date_to)
+    conditions += date_range(Carrier.onboarded_on, date_from, date_to)
     total = await _count(db, Carrier, *conditions)
 
     contracts = (
@@ -273,7 +252,7 @@ async def update_carrier(
     user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
-    carrier = await _tenant_carrier(db, tenant_id, carrier_id)
+    carrier = await _tenant_record(db, tenant_id, Carrier, carrier_id)
     changes = payload.model_dump(exclude_unset=True, exclude={"id"})
     code = changes.get("carrier_code")
     if code and code != carrier.carrier_code and await _count(
@@ -295,7 +274,7 @@ async def delete_carrier(
     user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     tenant_id = user.tenant_id
-    carrier = await _tenant_carrier(db, tenant_id, carrier_id)
+    carrier = await _tenant_record(db, tenant_id, Carrier, carrier_id)
     dependants = {
         "contracts": await _count(db, CarrierContract, CarrierContract.tenant_id == tenant_id, CarrierContract.carrier_id == carrier_id),
         "shipments": await _count(db, Shipment, Shipment.tenant_id == tenant_id, Shipment.carrier_id == carrier_id),
@@ -388,15 +367,6 @@ def contract_row(cc: CarrierContract, carrier_name: str | None) -> dict:
     }
 
 
-async def _tenant_contract(db: AsyncSession, tenant_id: str, contract_id: str) -> CarrierContract:
-    row = (await db.execute(select(CarrierContract).where(
-        CarrierContract.tenant_id == tenant_id, CarrierContract.id == contract_id,
-    ))).scalars().first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Contract {contract_id} not found")
-    return row
-
-
 async def _contract_out(db: AsyncSession, cc: CarrierContract) -> dict:
     name = (await db.execute(select(Carrier.name).where(
         Carrier.tenant_id == cc.tenant_id, Carrier.id == cc.carrier_id,
@@ -422,9 +392,9 @@ async def list_contracts(
     if status:
         conditions.append(CarrierContract.status == status)
     # Contracts in force at any time within the range.
-    if start := _date_param(date_from, "date_from"):
+    if start := date_param(date_from, "date_from"):
         conditions.append(CarrierContract.expiry_date >= start)
-    if end := _date_param(date_to, "date_to"):
+    if end := date_param(date_to, "date_to"):
         conditions.append(CarrierContract.effective_date <= end)
     if q:
         like = f"%{q.strip()}%"
@@ -452,7 +422,7 @@ async def create_contract(
     user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
-    await _tenant_carrier(db, tenant_id, payload.carrier_id)
+    await _tenant_record(db, tenant_id, Carrier, payload.carrier_id)
     contract_id = payload.id or _new_id("CC")
     if await _id_taken(db, CarrierContract, tenant_id, contract_id):
         raise HTTPException(status_code=409, detail=f"Contract ID {contract_id} already exists")
@@ -471,7 +441,7 @@ async def get_contract(
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> dict:
-    return await _contract_out(db, await _tenant_contract(db, tenant_id, contract_id))
+    return await _contract_out(db, await _tenant_record(db, tenant_id, CarrierContract, contract_id))
 
 
 @router.patch("/contracts/{contract_id}")
@@ -482,10 +452,10 @@ async def update_contract(
     user: AuthenticatedUser = Depends(require_manager),
 ) -> dict:
     tenant_id = user.tenant_id
-    cc = await _tenant_contract(db, tenant_id, contract_id)
+    cc = await _tenant_record(db, tenant_id, CarrierContract, contract_id)
     changes = payload.model_dump(exclude_unset=True)
     if changes.get("carrier_id"):
-        await _tenant_carrier(db, tenant_id, changes["carrier_id"])
+        await _tenant_record(db, tenant_id, Carrier, changes["carrier_id"])
     if "rate_card" in changes and payload.rate_card is not None:
         changes["rate_card"] = [row.model_dump(exclude_none=True) for row in payload.rate_card]
         lanes = [row["lane"] for row in changes["rate_card"]]
@@ -510,7 +480,7 @@ async def delete_contract(
     user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     tenant_id = user.tenant_id
-    cc = await _tenant_contract(db, tenant_id, contract_id)
+    cc = await _tenant_record(db, tenant_id, CarrierContract, contract_id)
     shipments = await _count(db, Shipment, Shipment.tenant_id == tenant_id, Shipment.contract_id == contract_id)
     if shipments:
         raise _conflict(f"Contract {contract_id}", {"shipments": shipments})
@@ -608,19 +578,10 @@ def _shipment_query(tenant_id: str):
     )
 
 
-async def _tenant_shipment(db: AsyncSession, tenant_id: str, shipment_id: str) -> Shipment:
-    row = (await db.execute(select(Shipment).where(
-        Shipment.tenant_id == tenant_id, Shipment.id == shipment_id,
-    ))).scalars().first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Shipment {shipment_id} not found")
-    return row
-
-
 async def _check_shipment_refs(db: AsyncSession, tenant_id: str, carrier_id: str, contract_id: str | None) -> None:
-    await _tenant_carrier(db, tenant_id, carrier_id)
+    await _tenant_record(db, tenant_id, Carrier, carrier_id)
     if contract_id:
-        cc = await _tenant_contract(db, tenant_id, contract_id)
+        cc = await _tenant_record(db, tenant_id, CarrierContract, contract_id)
         if cc.carrier_id != carrier_id:
             raise HTTPException(status_code=422, detail=f"Contract {contract_id} belongs to another carrier")
 
@@ -663,7 +624,7 @@ async def list_shipments(
         like = f"%{q.strip()}%"
         conditions.append(or_(Shipment.id.ilike(like), Shipment.lane.ilike(like), Carrier.name.ilike(like),
                               Shipment.contract_id.ilike(like)))
-    conditions += _date_range(Shipment.shipment_date, date_from, date_to)
+    conditions += date_range(Shipment.shipment_date, date_from, date_to)
     if conditions:
         query = query.where(and_(*conditions))
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
@@ -713,7 +674,7 @@ async def update_shipment(
     user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     tenant_id = user.tenant_id
-    shipment = await _tenant_shipment(db, tenant_id, shipment_id)
+    shipment = await _tenant_record(db, tenant_id, Shipment, shipment_id)
     changes = payload.model_dump(exclude_unset=True)
     carrier_id = changes.get("carrier_id") or shipment.carrier_id
     contract_id = changes["contract_id"] if "contract_id" in changes else shipment.contract_id
@@ -733,7 +694,7 @@ async def delete_shipment(
     user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
     tenant_id = user.tenant_id
-    shipment = await _tenant_shipment(db, tenant_id, shipment_id)
+    shipment = await _tenant_record(db, tenant_id, Shipment, shipment_id)
     bills = await _count(db, FreightBill, FreightBill.tenant_id == tenant_id, FreightBill.shipment_reference == shipment_id)
     if bills:
         raise _conflict(f"Shipment {shipment_id}", {"freight bills": bills})
@@ -754,7 +715,7 @@ async def add_bol(
     user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
     tenant_id = user.tenant_id
-    await _tenant_shipment(db, tenant_id, shipment_id)
+    await _tenant_record(db, tenant_id, Shipment, shipment_id)
     bol_id = payload.id or _new_id(f"{shipment_id}-BOL")
     if await _id_taken(db, BillOfLading, tenant_id, bol_id):
         raise HTTPException(status_code=409, detail=f"BOL ID {bol_id} already exists")
@@ -765,15 +726,6 @@ async def add_bol(
     return bol_row(bol)
 
 
-async def _tenant_bol(db: AsyncSession, tenant_id: str, bol_id: str) -> BillOfLading:
-    row = (await db.execute(select(BillOfLading).where(
-        BillOfLading.tenant_id == tenant_id, BillOfLading.id == bol_id,
-    ))).scalars().first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"BOL {bol_id} not found")
-    return row
-
-
 @router.patch("/bols/{bol_id}")
 async def update_bol(
     bol_id: str,
@@ -781,7 +733,7 @@ async def update_bol(
     db: AsyncSession = Depends(get_db),
     user: AuthenticatedUser = Depends(require_user),
 ) -> dict:
-    bol = await _tenant_bol(db, user.tenant_id, bol_id)
+    bol = await _tenant_record(db, user.tenant_id, BillOfLading, bol_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         if value is not None or field == "notes":
             setattr(bol, field, value)
@@ -796,7 +748,7 @@ async def delete_bol(
     db: AsyncSession = Depends(get_db),
     user: AuthenticatedUser = Depends(require_manager),
 ) -> Response:
-    bol = await _tenant_bol(db, user.tenant_id, bol_id)
+    bol = await _tenant_record(db, user.tenant_id, BillOfLading, bol_id)
     await db.delete(bol)
     await db.commit()
     await refresh_graph(db, user.tenant_id)
@@ -865,15 +817,6 @@ async def _company(db: AsyncSession, tenant_id: str) -> Company | None:
     )).scalars().first()
 
 
-async def _tenant_partner(db: AsyncSession, tenant_id: str, firm_id: str) -> PartnerFirm:
-    row = (await db.execute(select(PartnerFirm).where(
-        PartnerFirm.tenant_id == tenant_id, PartnerFirm.id == firm_id,
-    ))).scalars().first()
-    if row is None:
-        raise HTTPException(status_code=404, detail=f"Partner firm {firm_id} not found")
-    return row
-
-
 @router.get("/company")
 async def get_company(
     db: AsyncSession = Depends(get_db),
@@ -901,7 +844,7 @@ async def upsert_company(
             raise HTTPException(status_code=422, detail="Single sign-on is not configured for this deployment")
         company.sso_required = sso_required
     if data["ca_partner_firm_id"]:
-        await _tenant_partner(db, tenant_id, data["ca_partner_firm_id"])
+        await _tenant_record(db, tenant_id, PartnerFirm, data["ca_partner_firm_id"])
     else:
         data["ca_partner_firm_id"] = None
     for field, value in data.items():
@@ -953,7 +896,7 @@ async def update_partner_firm(
     db: AsyncSession = Depends(get_db),
     user: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
-    partner = await _tenant_partner(db, user.tenant_id, firm_id)
+    partner = await _tenant_record(db, user.tenant_id, PartnerFirm, firm_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         if value is not None or field in {"registration_number", "gstin", "contact_phone"}:
             setattr(partner, field, value)
@@ -971,7 +914,7 @@ async def delete_partner_firm(
     db: AsyncSession = Depends(get_db),
     user: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> Response:
-    partner = await _tenant_partner(db, user.tenant_id, firm_id)
+    partner = await _tenant_record(db, user.tenant_id, PartnerFirm, firm_id)
     in_use = await _count(db, Company, Company.tenant_id == user.tenant_id, Company.ca_partner_firm_id == firm_id)
     if in_use:
         raise _conflict(f"Partner firm {firm_id}", {"company profile": in_use})

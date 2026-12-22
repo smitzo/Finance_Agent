@@ -8,13 +8,13 @@ Keeps route handlers thin — all DB logic lives here.
 from __future__ import annotations
 import logging
 from datetime import datetime
-from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import FreightBill, FreightBillStatus, AuditLog
 from app.agent.rules import normalize_bill_number
+from app.services.bill_matching import normalized_bill_number_column, same_carrier
 from app.tenancy import normalize_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -57,23 +57,6 @@ async def get_bill(db: AsyncSession, bill_id: str, tenant_id: str | None = None)
         select(FreightBill).where(FreightBill.id == bill_id, FreightBill.tenant_id == tenant_id)
     )
     return result.scalars().first()
-
-
-async def list_bills(
-    db: AsyncSession,
-    tenant_id: str | None = None,
-    limit: int = 100,
-    offset: int = 0,
-) -> list[FreightBill]:
-    tenant_id = normalize_tenant_id(tenant_id)
-    result = await db.execute(
-        select(FreightBill)
-        .where(FreightBill.tenant_id == tenant_id)
-        .order_by(FreightBill.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
-    return result.scalars().all()
 
 
 async def list_review_queue(
@@ -124,21 +107,16 @@ async def find_duplicate_bill(
     normalized = normalize_bill_number(bill_number)
     if not normalized:
         return None
-    normalized_column = func.regexp_replace(func.upper(FreightBill.bill_number), "[^A-Z0-9]", "", "g")
     query = select(FreightBill).where(
         FreightBill.tenant_id == tenant_id,
-        normalized_column == normalized,
+        normalized_bill_number_column() == normalized,
     )
     if exclude_bill_id:
         query = query.where(FreightBill.id != exclude_bill_id)
     candidates = (await db.execute(query.order_by(FreightBill.created_at.asc()))).scalars().all()
 
-    normalized_name = (carrier_name or "").strip().lower()
     for row in candidates:
-        if carrier_id and row.carrier_id:
-            if row.carrier_id == carrier_id:
-                return row
-        elif normalized_name and (row.carrier_name or "").strip().lower() == normalized_name:
+        if same_carrier(carrier_id, carrier_name, row.carrier_id, row.carrier_name):
             return row
     return None
 
@@ -160,14 +138,6 @@ async def find_by_idempotency_key(
         )
     )
     return result.scalars().first()
-
-
-async def set_processing(db: AsyncSession, bill_id: str, thread_id: str, tenant_id: str | None = None) -> None:
-    fb = await get_bill(db, bill_id, tenant_id)
-    if fb:
-        fb.status = FreightBillStatus.processing
-        fb.thread_id = thread_id
-        await db.commit()
 
 
 async def persist_result(

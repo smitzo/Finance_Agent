@@ -5,7 +5,6 @@ export type AsyncState<T> = {
   error: string | null;
   loading: boolean;
   reload: () => Promise<void>;
-  setData: (value: T | null) => void;
 };
 
 /**
@@ -41,7 +40,7 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
-  return { data, error, loading, reload, setData };
+  return { data, error, loading, reload };
 }
 
 export type PollingState = {

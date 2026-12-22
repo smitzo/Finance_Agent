@@ -40,3 +40,8 @@ def test_other_query_parameters_are_kept() -> None:
 
 def test_non_postgres_url_is_unchanged() -> None:
     assert async_database_url("sqlite+aiosqlite:///x.db?sslmode=1") == "sqlite+aiosqlite:///x.db?sslmode=1"
+
+
+def test_repeated_and_empty_options_round_trip() -> None:
+    url = "postgresql://u@db/name?opt=&opt=two&sslmode=require#fragment"
+    assert checkpoint_database_url(async_database_url(url)) == url

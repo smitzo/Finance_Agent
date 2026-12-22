@@ -6,7 +6,7 @@ A LangGraph stateful agent with the following node flow:
   START
     │
     ▼
-  [load_context]          ← fetch carrier, contracts, shipment, BOLs from graph
+  [load_context]          ← load PostgreSQL evidence and supplemental graph findings
     │
     ▼
   [validate]              ← run all deterministic rules from rules.py
@@ -124,16 +124,13 @@ async def load_context(state: AgentState) -> dict:
 
     carrier_id = bill.get("carrier_id")
     async with AsyncSessionLocal() as db:
-        carrier = await audit_context.get_carrier(db, tenant_id, carrier_id)
-
         # A submitted but unknown carrier_id is a deterministic unknown-carrier
         # case; the model only maps a printed name when no ID was given.
-        if not carrier and not carrier_id and bill.get("carrier_name"):
+        if not carrier_id and bill.get("carrier_name"):
             known = await audit_context.list_carriers(db, tenant_id)
             matched_id = await llm_service.normalize_carrier_name(bill["carrier_name"], known)
             if matched_id:
                 carrier_id = matched_id
-                carrier = await audit_context.get_carrier(db, tenant_id, carrier_id)
                 method = "exact_name" if llm_service.match_carrier_exactly(bill["carrier_name"], known) else "model"
                 audit.append({"event": "carrier_name_matched", "matched_to": carrier_id, "method": method, "ts": _now()})
 
@@ -171,7 +168,7 @@ async def load_context(state: AgentState) -> dict:
     )
 
     return {
-        "carrier": carrier,
+        "carrier": ctx.carrier,
         "tenant_id": tenant_id,
         "carrier_id": carrier_id,
         "all_candidate_contracts": ctx.contracts,

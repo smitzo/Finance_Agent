@@ -7,5 +7,5 @@ export function useSelection(resetKey: string) {
     setSelected(new Set());
   }, [resetKey]);
   const clear = useCallback(() => setSelected(new Set()), []);
-  return { selected, setSelected, clear, ids: [...selected] };
+  return { selected, setSelected, clear };
 }

@@ -106,12 +106,6 @@ def _rupee_diff(billed: float, expected: float) -> float:
     return rounded if abs(rounded) < abs(exact) else exact
 
 
-def _within_tolerance(actual: float, expected: float, tolerance: float = TOLERANCE) -> bool:
-    if expected == 0:
-        return actual == 0
-    return abs(actual - expected) / expected <= tolerance
-
-
 def _charge_tolerance(expected: float) -> float:
     return max(settings.charge_abs_tolerance, expected * settings.charge_pct_tolerance / 100)
 

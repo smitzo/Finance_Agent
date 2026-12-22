@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
@@ -11,6 +10,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from app.agent.agent import build_agent
 from app.config import get_settings
+from app.db.url import checkpoint_database_url
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -18,37 +18,6 @@ settings = get_settings()
 _pool: AsyncConnectionPool | None = None
 _checkpointer: AsyncPostgresSaver | None = None
 _agent = None
-
-
-def checkpoint_database_url(url: str) -> str:
-    """Convert SQLAlchemy/asyncpg DSNs to the psycopg DSN used by the saver."""
-    normalized = url.strip()
-    for scheme in (
-        "postgresql+asyncpg://",
-        "postgresql+psycopg2://",
-        "postgresql+psycopg://",
-        "postgres://",
-    ):
-        if normalized.startswith(scheme):
-            normalized = normalized.replace(scheme, "postgresql://", 1)
-            break
-
-    parts = urlsplit(normalized)
-    query_pairs: list[tuple[str, str]] = []
-    for key, value in parse_qsl(parts.query, keep_blank_values=True):
-        if key == "channel_binding":
-            continue
-        if key == "ssl":
-            query_pairs.append(("sslmode", value))
-            continue
-        query_pairs.append((key, value))
-    query = urlencode(query_pairs, doseq=True)
-    if parts.scheme and not parts.netloc and normalized.startswith(f"{parts.scheme}:///"):
-        # urlunsplit collapses an empty authority to ``scheme:/path``; psycopg
-        # requires the original triple-slash URI for Unix-socket connections.
-        suffix = f"?{query}" if query else ""
-        return f"{parts.scheme}://{parts.path}{suffix}"
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
 async def initialize_agent_runtime():

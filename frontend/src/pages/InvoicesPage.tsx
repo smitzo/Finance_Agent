@@ -16,8 +16,9 @@ import { downloadText, toCsv } from "../lib/csv";
 import { formatCurrency, formatDate, formatPercent, todayIso } from "../lib/format";
 import { href, replaceParams } from "../lib/router";
 import { useAsync, useDebounced, usePolling } from "../lib/useAsync";
+import { useCarrierOptions } from "../lib/useCarriers";
 import { useSelection } from "../lib/useSelection";
-import type { BillSummary, Carrier } from "../types";
+import type { BillSummary } from "../types";
 
 const PAGE_SIZE = 50;
 
@@ -31,7 +32,7 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
   const [to, setTo] = useState(params.get("to") ?? "");
   const [sort, setSort] = useState(params.get("sort") ?? "-created_at");
   const [offset, setOffset] = useState(Number(params.get("offset") ?? 0) || 0);
-  const [carriers, setCarriers] = useState<Carrier[]>([]);
+  const carriers = useCarrierOptions();
   const [exporting, setExporting] = useState(false);
   const debouncedQ = useDebounced(q, 350);
 
@@ -44,10 +45,6 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
       setQ(externalQ);
     }
   }, [externalQ]);
-
-  useEffect(() => {
-    api.carriers({ limit: 500 }).then((page) => setCarriers(page.items)).catch(() => setCarriers([]));
-  }, []);
 
   useEffect(() => {
     setOffset(0);

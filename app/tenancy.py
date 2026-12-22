@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import re
-from typing import Annotated
-
-from fastapi import Header, HTTPException
 
 from app.config import get_settings
 
@@ -20,12 +17,3 @@ def normalize_tenant_id(value: str | None) -> str:
             "tenant_id must be 1-64 characters and contain only letters, numbers, '_' or '-'"
         )
     return tenant_id
-
-
-async def tenant_from_header(
-    x_tenant_id: Annotated[str | None, Header(alias="X-Tenant-ID")] = None,
-) -> str:
-    try:
-        return normalize_tenant_id(x_tenant_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc

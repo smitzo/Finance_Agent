@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.rules import normalize_bill_number
@@ -26,6 +26,7 @@ from app.models.db_models import (
     FreightBillStatus,
     Shipment,
 )
+from app.services.bill_matching import normalized_bill_number_column, same_carrier
 from app.tenancy import normalize_tenant_id
 
 
@@ -156,16 +157,11 @@ async def load_audit_context(
             FreightBill.tenant_id == tenant_id,
             FreightBill.id != bill_id,
             FreightBill.status != FreightBillStatus.rejected,
-            func.regexp_replace(func.upper(FreightBill.bill_number), "[^A-Z0-9]", "", "g") == normalized,
+            normalized_bill_number_column() == normalized,
         )
         if this_bill is not None and this_bill.created_at is not None:
             dup_query = dup_query.where(_earlier_than(this_bill))
-        incoming_name = (bill.get("carrier_name") or "").strip().lower()
         for row in (await db.execute(dup_query)).all():
-            if carrier_id and row.carrier_id:
-                same = row.carrier_id == carrier_id
-            else:
-                same = bool(incoming_name) and (row.carrier_name or "").strip().lower() == incoming_name
-            if same:
+            if same_carrier(carrier_id, bill.get("carrier_name"), row.carrier_id, row.carrier_name):
                 ctx.duplicate_bill_ids.append(row.id)
     return ctx

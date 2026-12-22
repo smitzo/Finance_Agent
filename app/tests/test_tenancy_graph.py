@@ -198,3 +198,49 @@ async def test_overlapping_premium_contract_is_not_a_graph_rate_outlier() -> Non
 
     anomalies = await graph.detect_anomalies_for_bill(tenant_id, "FB-PREMIUM")
     assert "GRAPH_RATE_OUTLIER" not in {anomaly["code"] for anomaly in anomalies}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shipment,weight,rate,expected", [
+    ("S", 105, 12, []),
+    ("S", 105.1, 12.1, ["GRAPH_WEIGHT_OVER_BOL", "GRAPH_RATE_OUTLIER"]),
+    (None, 140, 13, ["GRAPH_MISSING_SHIPMENT_REFERENCE"]),
+])
+async def test_graph_thresholds_and_missing_shipment(shipment, weight, rate, expected):
+    from unittest.mock import AsyncMock
+
+    bill = {"id": "FB", "bill_number": "INV", "carrier_id": "C", "lane": "DEL-BOM",
+            "shipment_reference": shipment, "billed_weight_kg": weight, "rate_per_kg": rate}
+    memory = MemoryGraphBackend()
+    await memory.add_freight_bill("tenant", "FB", bill)
+    memory.get_bols_for_shipment = AsyncMock(return_value=[{"actual_weight_kg": 100}])
+    memory.get_contracts_for_lane = AsyncMock(return_value=[
+        {"matched_rate_row": {"rate_per_kg": price}} for price in (8, 10)
+    ])
+    findings = await memory.detect_anomalies_for_bill("tenant", "FB")
+    assert [f["code"] for f in findings] == expected
+
+    # Exercise the Neo4j result adapter without opening a driver or a network connection.
+    neo = Neo4jGraphBackend.__new__(Neo4jGraphBackend)
+    neo._execute = AsyncMock(return_value=[{
+        "bill": bill, "bol_weight": 100 if shipment else 0, "contracted_rate": 10, "duplicate_ids": ["OTHER"],
+    }])
+    result = await neo.detect_anomalies_for_bill("tenant", "FB")
+    assert result[0]["detail"] == {"duplicate_bill_ids": ["OTHER"]}
+    assert result[0]["message"].startswith("Cypher ")
+    if shipment:
+        assert result[1:] == [{**f, "message": f["message"].replace("Graph traversal", "Cypher")} for f in findings]
+    else:
+        memory.get_contracts_for_lane.assert_not_awaited()
+        assert [f["code"] for f in result[1:]] == ["GRAPH_RATE_OUTLIER", "GRAPH_MISSING_SHIPMENT_REFERENCE"]
+
+
+@pytest.mark.asyncio
+async def test_memory_duplicates_prefer_ids_and_fall_back_to_printed_name():
+    graph = MemoryGraphBackend()
+    await graph.add_freight_bill("tenant", "A", {"bill_number": "INV/7", "carrier_id": "C", "carrier_name": " Road "})
+    lookup = graph.find_duplicate_bill_ids
+    assert await lookup("tenant", "inv-7", "other", "road", "B") == []
+    assert await lookup("tenant", "inv-7", None, "road", "B") == ["A"]
+    assert await lookup("tenant", "inv-7", None, None, "B") == ["A"]
+    assert await lookup("tenant", "inv-7", "C", None, "A") == []

@@ -109,10 +109,6 @@ def client_keys(request: Request) -> tuple[str, str]:
     return hops[0], hops[-1]
 
 
-def client_key(request: Request) -> str:
-    return client_keys(request)[0]
-
-
 def too_many_requests(retry_after: int) -> HTTPException:
     minutes = max(1, math.ceil(retry_after / 60))
     return HTTPException(

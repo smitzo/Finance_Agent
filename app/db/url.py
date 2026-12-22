@@ -1,11 +1,12 @@
-"""Database URL normalization shared by the async engine and Alembic."""
+"""Database URL normalization shared by the async engine, Alembic and checkpoints."""
 
 from __future__ import annotations
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 _ASYNC_SCHEME = "postgresql+asyncpg://"
-_REWRITTEN_SCHEMES = (
+_POSTGRES_SCHEMES = (
+    _ASYNC_SCHEME,
     "postgres://",
     "postgresql://",
     "postgresql+psycopg2://",
@@ -22,22 +23,34 @@ def async_database_url(url: str) -> str:
     the ``+asyncpg`` driver, spells ``sslmode`` as ``ssl`` and does not accept
     ``channel_binding``. Non-Postgres URLs are returned unchanged.
     """
+    return _database_url(url, asyncpg=True)
+
+
+def checkpoint_database_url(url: str) -> str:
+    """Convert SQLAlchemy/asyncpg DSNs to the psycopg DSN used by the saver."""
+    return _database_url(url, asyncpg=False)
+
+
+def _database_url(url: str, *, asyncpg: bool) -> str:
     normalized = url.strip()
-    for scheme in _REWRITTEN_SCHEMES:
+    target = _ASYNC_SCHEME if asyncpg else "postgresql://"
+    for scheme in _POSTGRES_SCHEMES:
         if normalized.startswith(scheme):
-            normalized = _ASYNC_SCHEME + normalized[len(scheme):]
+            normalized = target + normalized[len(scheme):]
             break
-    if not normalized.startswith(_ASYNC_SCHEME):
-        return normalized
+    else:
+        if asyncpg:
+            return normalized
 
     parts = urlsplit(normalized)
-    query_pairs: list[tuple[str, str]] = []
-    for key, value in parse_qsl(parts.query, keep_blank_values=True):
-        if key == "channel_binding":
-            continue
-        if key == "sslmode":
-            query_pairs.append(("ssl", value))
-            continue
-        query_pairs.append((key, value))
-    query = urlencode(query_pairs, doseq=True)
+    old_key, new_key = ("sslmode", "ssl") if asyncpg else ("ssl", "sslmode")
+    query = urlencode([
+        (new_key if key == old_key else key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key != "channel_binding"
+    ])
+    if not asyncpg and parts.scheme and not parts.netloc and normalized.startswith(f"{parts.scheme}:///"):
+        # psycopg needs all three slashes for Unix-socket connections.
+        suffix = f"?{query}" if query else ""
+        return f"{parts.scheme}://{parts.path}{suffix}"
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))

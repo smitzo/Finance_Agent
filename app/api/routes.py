@@ -20,7 +20,7 @@ from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.rules import parse_bill_date
+from app.api.dates import bill_date, date_param, date_range
 from app.auth import (
     AuthenticatedUser,
     current_tenant,
@@ -38,6 +38,7 @@ from app.services.admin_data_service import clear_all_data
 from app.services.bill_views import bill_detail, bill_summary
 from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
 from app.services.freight_service import (
+    INGEST_ALLOWED_FIELDS,
     BillNotFound,
     InvalidBillState,
     apply_reviewer_decision,
@@ -49,7 +50,7 @@ from app.services.freight_service import (
     list_review_queue,
     reset_for_reaudit,
 )
-from app.services.graph_service import deferred_graph_refresh, get_graph_service, graph_refresh_deferred
+from app.services.graph_service import deferred_graph_refresh, get_graph_service, refresh_graph
 from app.services.throttle import SlidingWindowLimiter
 from app.services.metrics_service import get_metrics
 from app.worker.tasks import enqueue_bill, enqueue_review_resume
@@ -116,10 +117,7 @@ class FreightBillIn(BaseModel):
     @field_validator("bill_date", mode="before")
     @classmethod
     def normalize_bill_date(cls, value: object) -> str:
-        parsed = parse_bill_date(value)
-        if parsed is None:
-            raise ValueError("bill_date must be YYYY-MM-DD, DD/MM/YYYY or DD-MM-YYYY")
-        return parsed.isoformat()
+        return bill_date(value)
 
 
 class ReviewDecisionIn(BaseModel):
@@ -150,10 +148,7 @@ class FreightBillPatch(BaseModel):
     def normalize_bill_date(cls, value: object) -> str | None:
         if value in (None, ""):
             return None
-        parsed = parse_bill_date(value)
-        if parsed is None:
-            raise ValueError("bill_date must be YYYY-MM-DD, DD/MM/YYYY or DD-MM-YYYY")
-        return parsed.isoformat()
+        return bill_date(value)
 
 
 class ResolveDisputeIn(BaseModel):
@@ -232,25 +227,7 @@ async def _ingest_one_bill(
                 f"for carrier (existing id={duplicate.id})"
             ),
         }
-    extra_keys = sorted(set(bill_data.keys()) - {
-        "id",
-        "workflow_type",
-        "idempotency_key",
-        "carrier_id",
-        "carrier_name",
-        "bill_number",
-        "bill_date",
-        "shipment_reference",
-        "lane",
-        "billed_weight_kg",
-        "rate_per_kg",
-        "billing_unit",
-        "base_charge",
-        "fuel_surcharge",
-        "gst_amount",
-        "total_amount",
-        "tenant_id",
-    })
+    extra_keys = sorted(bill_data.keys() - INGEST_ALLOWED_FIELDS)
     logger.info("[%s] Ingest request received (extra_keys=%s)", bill_id, extra_keys)
 
     correlation_id = current_correlation_id()
@@ -557,13 +534,7 @@ async def list_freight_bills(
         conditions.append(FreightBill.shipment_reference == shipment_reference)
     if resolved is not None:
         conditions.append(FreightBill.resolution.is_not(None) if resolved else FreightBill.resolution.is_(None))
-    for value, op in ((date_from, "ge"), (date_to, "le")):
-        if value:
-            parsed = parse_bill_date(value)
-            if parsed is None:
-                raise HTTPException(status_code=422, detail=f"Invalid date '{value}'")
-            column = FreightBill.bill_date
-            conditions.append(column >= parsed.isoformat() if op == "ge" else column <= parsed.isoformat())
+    conditions += date_range(FreightBill.bill_date, date_from, date_to, named=False)
 
     key = sort.lstrip("-+ ")
     if key not in SORTS:
@@ -668,11 +639,7 @@ async def delete_freight_bill(
     await db.delete(fb)
     await db.commit()
     logger.info("[%s] Freight bill deleted by %s", bill_id, user.username)
-    if not graph_refresh_deferred():
-        try:
-            await get_graph_service().build(db, user.tenant_id)
-        except Exception as exc:
-            logger.warning("Graph projection refresh failed: %s", exc)
+    await refresh_graph(db, user.tenant_id)
     return Response(status_code=204)
 
 
@@ -829,13 +796,9 @@ async def metrics(
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> dict:
-    dates = []
-    for value in (date_from, date_to):
-        parsed = parse_bill_date(value) if value else None
-        if value and parsed is None:
-            raise HTTPException(status_code=422, detail=f"Invalid date '{value}'")
-        dates.append(parsed.isoformat() if parsed else None)
-    return await get_metrics(db, tenant_id, date_from=dates[0], date_to=dates[1], carrier_id=carrier_id)
+    return await get_metrics(
+        db, tenant_id, date_from=date_param(date_from), date_to=date_param(date_to), carrier_id=carrier_id,
+    )
 
 
 
@@ -877,9 +840,6 @@ async def bulk_freight_bills(
                 await db.rollback()
                 items.append({"id": bill_id, "ok": False, "error": str(exc.detail)})
     if payload.action == "delete" and any(item["ok"] for item in items):
-        try:
-            await get_graph_service().build(db, user.tenant_id)
-        except Exception as exc:
-            logger.warning("Graph projection refresh failed: %s", exc)
+        await refresh_graph(db, user.tenant_id)
     succeeded = sum(item["ok"] for item in items)
     return {"action": payload.action, "succeeded": succeeded, "failed": len(items) - succeeded, "items": items}

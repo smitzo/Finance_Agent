@@ -640,3 +640,23 @@ async def test_demo_reset_replaces_everything_and_seeds_a_team(api, monkeypatch)
     again = await api.post("/admin/demo/load", headers=DEMO_BASIC)
     assert again.status_code == 429 and int(again.headers["Retry-After"]) > 0
     assert routes.demo_reset_limiter.retry_after("demo") > 0
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_refreshes_once_even_if_projection_is_unavailable(api, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.services.graph_service import get_graph_service
+
+    admin = _auth((await _signup(api))["token"])
+    bills = _bills(api, 2)
+    assert (await api.post("/freight-bills", headers=admin, json=bills)).json()["accepted"] == 2
+    build = AsyncMock(side_effect=RuntimeError("projection unavailable"))
+    monkeypatch.setattr(get_graph_service(), "build", build)
+    payload = {"ids": [bill["id"] for bill in bills], "action": "delete"}
+    assert (await api.post("/freight-bills/bulk", headers=admin, json=payload)).json()["succeeded"] == 2
+    build.assert_awaited_once()
+    assert build.await_args.args[1] == api.workspace
+    assert (await api.get("/freight-bills", headers=admin)).json()["total"] == 0
+    assert (await api.post("/freight-bills/bulk", headers=admin, json=payload)).json()["failed"] == 2
+    build.assert_awaited_once()

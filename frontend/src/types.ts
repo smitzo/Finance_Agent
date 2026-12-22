@@ -34,6 +34,16 @@ export type SessionProfile = {
   is_demo: boolean;
 };
 
+export type RecordQuery = {
+  q?: string;
+  carrier_id?: string;
+  status?: string;
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+  offset?: number;
+};
+
 export type Page<T> = {
   items: T[];
   total: number;

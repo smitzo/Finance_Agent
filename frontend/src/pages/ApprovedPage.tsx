@@ -17,7 +17,8 @@ import { downloadText, toCsv } from "../lib/csv";
 import { formatCompactCurrency, formatCurrency, formatDate, formatDateTime, humanize, todayIso } from "../lib/format";
 import { href } from "../lib/router";
 import { useAsync, useDebounced } from "../lib/useAsync";
-import type { BillSummary, Carrier } from "../types";
+import { useCarrierOptions } from "../lib/useCarriers";
+import type { BillSummary } from "../types";
 
 const PAGE_SIZE = 50;
 
@@ -30,13 +31,10 @@ export function ApprovedPage() {
   const [to, setTo] = useState("");
   const [sort, setSort] = useState("-updated_at");
   const [offset, setOffset] = useState(0);
-  const [carriers, setCarriers] = useState<Carrier[]>([]);
+  const carriers = useCarrierOptions();
   const [exporting, setExporting] = useState(false);
   const debouncedQ = useDebounced(q);
 
-  useEffect(() => {
-    api.carriers({ limit: 500 }).then((page) => setCarriers(page.items)).catch(() => setCarriers([]));
-  }, []);
   useEffect(() => setOffset(0), [debouncedQ, carrier, from, to, sort]);
 
   const query = { status: ["approved"], q: debouncedQ || undefined, carrier_id: carrier || undefined, date_from: from || undefined, date_to: to || undefined, sort };
