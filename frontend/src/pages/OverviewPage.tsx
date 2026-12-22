@@ -1,5 +1,5 @@
 import { ArrowRight, BadgeIndianRupee, Building2, CheckCircle2, Circle, ClipboardCheck, FileInput, Handshake, PiggyBank, RefreshCw, ShieldAlert, Timer, Truck, Boxes, Wallet } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button, LinkButton } from "../components/ui/Button";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
@@ -22,20 +22,24 @@ type OverviewData = {
   setup: { company: boolean; carriers: number; contracts: number; shipments: number };
 };
 
-async function loadOverview(): Promise<OverviewData> {
-  const [metrics, recent, company, carriers, contracts, shipments] = await Promise.all([
-    api.metrics(),
-    api.bills({ limit: 8, sort: "-created_at" }),
+async function loadSetup(): Promise<OverviewData["setup"]> {
+  const [company, carriers, contracts, shipments] = await Promise.all([
     api.company().catch(() => null),
     api.carriers({ limit: 1 }).catch(() => ({ total: 0 })),
     api.contracts({ limit: 1 }).catch(() => ({ total: 0 })),
     api.shipments({ limit: 1 }).catch(() => ({ total: 0 })),
   ]);
-  return {
-    metrics,
-    recent: recent.items,
-    setup: { company: Boolean(company), carriers: carriers.total, contracts: contracts.total, shipments: shipments.total },
-  };
+  return { company: Boolean(company), carriers: carriers.total, contracts: contracts.total, shipments: shipments.total };
+}
+
+/** Live figures every time; the setup checklist only when not already loaded (it cannot change while polling). */
+async function loadOverview(setup: OverviewData["setup"] | null): Promise<OverviewData> {
+  const [metrics, recent, loadedSetup] = await Promise.all([
+    api.metrics(),
+    api.bills({ limit: 8, sort: "-created_at" }),
+    setup ?? loadSetup(),
+  ]);
+  return { metrics, recent: recent.items, setup: loadedSetup };
 }
 
 function greeting() {
@@ -47,11 +51,22 @@ function greeting() {
 
 export function OverviewPage() {
   const { session, can } = useAuth();
-  const { data, error, loading, reload } = useAsync(loadOverview, [session?.tenantId]);
+  const tenantId = session?.tenantId;
+  const setupCache = useRef<{ tenantId?: string; setup: OverviewData["setup"] } | null>(null);
+  const { data, error, loading, reload } = useAsync(async () => {
+    const entry = setupCache.current;
+    const next = await loadOverview(entry && entry.tenantId === tenantId ? entry.setup : null);
+    setupCache.current = { tenantId, setup: next.setup };
+    return next;
+  }, [tenantId]);
+  const refresh = () => {
+    setupCache.current = null;
+    void reload();
+  };
   const busy = Boolean(data && ((data.metrics.by_status.pending ?? 0) + (data.metrics.by_status.processing ?? 0) > 0));
   const polling = usePolling(() => void reload(), 5000, busy, 10 * 60_000);
 
-  if (error && !data) return <Card><ErrorState message={error} onRetry={reload} /></Card>;
+  if (error && !data) return <Card><ErrorState message={error} onRetry={refresh} /></Card>;
   if (!data) return <Card><LoadingBlock rows={8} /></Card>;
 
   const { metrics, recent, setup } = data;
@@ -76,7 +91,7 @@ export function OverviewPage() {
         }
         actions={
           <>
-            <Button variant="secondary" onClick={reload} icon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`} />}>Refresh</Button>
+            <Button variant="secondary" onClick={refresh} icon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`} />}>Refresh</Button>
             {can("bills:write") ? <LinkButton href={href("intake")} icon={<FileInput className="h-4 w-4" />}>Add invoices</LinkButton> : null}
           </>
         }

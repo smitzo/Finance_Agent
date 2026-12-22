@@ -149,6 +149,10 @@ async def test_memory_graph_detects_bill_anomalies() -> None:
 
     assert {"GRAPH_DUPLICATE_BILL", "GRAPH_WEIGHT_OVER_BOL", "GRAPH_RATE_OUTLIER"} <= codes
 
+    # The audit decides duplicates from PostgreSQL and skips the graph's duplicate scan.
+    audit_codes = {a["code"] for a in await graph.detect_anomalies_for_bill(tenant_id, "FB-1", include_duplicates=False)}
+    assert audit_codes == codes - {"GRAPH_DUPLICATE_BILL"}
+
 
 @pytest.mark.asyncio
 async def test_overlapping_premium_contract_is_not_a_graph_rate_outlier() -> None:

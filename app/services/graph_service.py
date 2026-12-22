@@ -102,7 +102,9 @@ class GraphBackend(Protocol):
     async def get_contracts_for_lane(self, tenant_id: str, carrier_id: str, lane: str) -> list[dict]: ...
     async def get_bols_for_shipment(self, tenant_id: str, shipment_id: str) -> list[dict]: ...
     async def health(self) -> dict: ...
-    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str) -> list[dict]: ...
+    async def detect_anomalies_for_bill(
+        self, tenant_id: str, bill_id: str, include_duplicates: bool = True,
+    ) -> list[dict]: ...
     async def find_duplicate_bill_ids(
         self,
         tenant_id: str,
@@ -240,19 +242,20 @@ class MemoryGraphBackend:
     async def health(self) -> dict:
         return {"backend": "memory", "status": "ok", "tenants_loaded": len(self._nodes)}
 
-    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str) -> list[dict]:
+    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str, include_duplicates: bool = True) -> list[dict]:
         tenant_id = normalize_tenant_id(tenant_id)
         fb = self._nodes[tenant_id].get(f"fb:{bill_id}")
         if not fb:
             return []
 
+        # The audit decides duplicates from PostgreSQL and skips this scan of every bill.
         duplicates = await self.find_duplicate_bill_ids(
             tenant_id,
             bill_number=fb.get("bill_number", ""),
             carrier_id=fb.get("carrier_id"),
             carrier_name=fb.get("carrier_name"),
             exclude_bill_id=bill_id,
-        )
+        ) if include_duplicates else []
         shipment_ref = fb.get("shipment_reference")
         if not shipment_ref:
             # Memory traversal stops here. Cypher can still supply a lane rate.
@@ -517,7 +520,7 @@ class Neo4jGraphBackend:
         )
         return [row["node"] for row in rows]
 
-    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str) -> list[dict]:
+    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str, include_duplicates: bool = True) -> list[dict]:
         tenant_id = normalize_tenant_id(tenant_id)
         rows = await self._execute(
             """
@@ -552,7 +555,7 @@ class Neo4jGraphBackend:
 
         row = rows[0]
         return _graph_findings(
-            row["bill"], row.get("duplicate_ids") or [], float(row.get("bol_weight") or 0),
+            row["bill"], (row.get("duplicate_ids") or []) if include_duplicates else [], float(row.get("bol_weight") or 0),
             row.get("contracted_rate"), source="Cypher",
         )
 
@@ -648,8 +651,10 @@ class GraphService:
     async def health(self) -> dict:
         return await self.backend.health()
 
-    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str) -> list[dict]:
-        return await self.backend.detect_anomalies_for_bill(normalize_tenant_id(tenant_id), bill_id)
+    async def detect_anomalies_for_bill(self, tenant_id: str, bill_id: str, include_duplicates: bool = True) -> list[dict]:
+        return await self.backend.detect_anomalies_for_bill(
+            normalize_tenant_id(tenant_id), bill_id, include_duplicates=include_duplicates,
+        )
 
 
 _graph_service: GraphService | None = None

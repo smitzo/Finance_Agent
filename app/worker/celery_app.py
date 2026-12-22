@@ -20,7 +20,10 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
-    task_track_started=True,
+    # Nothing reads task results: the bill row is the record of work. Only
+    # failures are kept in the result backend (for a day) for inspection.
+    task_ignore_result=True,
+    task_store_errors_even_if_ignored=True,
     task_acks_late=True,
     task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,

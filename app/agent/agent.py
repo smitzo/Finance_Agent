@@ -138,13 +138,12 @@ async def load_context(state: AgentState) -> dict:
 
     graph_anomalies: list[dict] = []
     try:
-        graph_anomalies = await get_graph_service().detect_anomalies_for_bill(tenant_id, bill_id)
+        # Duplicates are decided from PostgreSQL in ingestion order; the projection's
+        # order-blind duplicate signal would also flag the original bill.
+        graph_anomalies = await get_graph_service().detect_anomalies_for_bill(tenant_id, bill_id, include_duplicates=False)
     except Exception as exc:  # projection outage must not stop the audit
         logger.warning("[%s] Graph anomalies unavailable: %s", bill_id, exc)
         audit.append({"event": "graph_anomalies_unavailable", "error": str(exc)[:200], "ts": _now()})
-    # Duplicates are decided from PostgreSQL in ingestion order; the projection's
-    # order-blind duplicate signal would also flag the original bill.
-    graph_anomalies = [a for a in graph_anomalies if a.get("code") != "GRAPH_DUPLICATE_BILL"]
 
     audit.append({
         "event": "context_loaded",

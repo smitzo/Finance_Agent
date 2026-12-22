@@ -52,6 +52,42 @@ export class ApiError extends Error {
 let currentSession: Session | null = null;
 let onUnauthorized: (() => void) | null = null;
 
+/**
+ * Fired on window with the workspace-wide metrics whenever any page fetches
+ * them, so the sidebar's counts follow without a request of their own.
+ */
+export const METRICS_EVENT = "freightflow:metrics";
+export type MetricsEventDetail = { tenantId: string | undefined; metrics: Metrics };
+
+const workspaceMetrics: { tenantId?: string; at: number; pending: Promise<Metrics> | null } = { at: 0, pending: null };
+
+/** Unfiltered metrics; callers that ask at the same time share one request. */
+function fetchWorkspaceMetrics(): Promise<Metrics> {
+  const tenantId = currentSession?.tenantId;
+  if (workspaceMetrics.pending && workspaceMetrics.tenantId === tenantId) return workspaceMetrics.pending;
+  const pending: Promise<Metrics> = request<Metrics>("/metrics")
+    .then((metrics) => {
+      if (currentSession?.tenantId === tenantId) {
+        workspaceMetrics.at = Date.now();
+        window.dispatchEvent(new CustomEvent<MetricsEventDetail>(METRICS_EVENT, { detail: { tenantId, metrics } }));
+      }
+      return metrics;
+    })
+    .finally(() => {
+      if (workspaceMetrics.pending === pending) workspaceMetrics.pending = null;
+    });
+  workspaceMetrics.tenantId = tenantId;
+  workspaceMetrics.at = 0;
+  workspaceMetrics.pending = pending;
+  return pending;
+}
+
+/** Milliseconds since this workspace's metrics last arrived (Infinity if never). */
+export function workspaceMetricsAge(): number {
+  if (workspaceMetrics.tenantId !== currentSession?.tenantId || !workspaceMetrics.at) return Infinity;
+  return Date.now() - workspaceMetrics.at;
+}
+
 export function configureApi(session: Session | null, unauthorizedHandler: (() => void) | null) {
   currentSession = session;
   onUnauthorized = unauthorizedHandler;
@@ -237,7 +273,8 @@ export const api = {
   healthGraph: () => request<HealthStatus>("/health/graph", { auth: false }),
 
   // Metrics
-  metrics: (query: MetricsQuery = {}) => request<Metrics>("/metrics", { query }),
+  metrics: (query: MetricsQuery = {}) =>
+    query.date_from || query.date_to || query.carrier_id ? request<Metrics>("/metrics", { query }) : fetchWorkspaceMetrics(),
 
   // Bills
   bills: (query: BillQuery = {}) => request<Page<BillSummary>>("/freight-bills", { query }),

@@ -27,7 +27,7 @@ import { ToastViewport } from "../components/common/ToastViewport";
 import { focusRing } from "../components/ui/Button";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
-import { DATA_CHANGED_EVENT, api } from "../lib/api";
+import { DATA_CHANGED_EVENT, METRICS_EVENT, api, workspaceMetricsAge, type MetricsEventDetail } from "../lib/api";
 import { formatCompactCurrency } from "../lib/format";
 import { roleLabels, type Permission } from "../lib/permissions";
 import { href, navigate } from "../lib/router";
@@ -180,13 +180,26 @@ export function AppLayout({ active, children }: AppLayoutProps) {
 
   const loadCounts = () => api.metrics().then(setMetrics).catch(() => undefined);
   const loadCompany = () => api.company().then((company) => setCompanyName(company?.display_name || company?.legal_name || null)).catch(() => undefined);
+  // Counts follow any page's workspace metrics (METRICS_EVENT); the sidebar
+  // only asks for them itself when nothing has fetched them recently.
   useEffect(() => {
-    void loadCounts();
+    if (metrics === null || workspaceMetricsAge() > 5_000) void loadCounts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session?.tenantId, active]);
+  useEffect(() => {
+    const onMetrics = (event: Event) => {
+      const { tenantId, metrics: next } = (event as CustomEvent<MetricsEventDetail>).detail;
+      if (tenantId === session?.tenantId) setMetrics(next);
+    };
+    window.addEventListener(METRICS_EVENT, onMetrics);
+    return () => window.removeEventListener(METRICS_EVENT, onMetrics);
+  }, [session?.tenantId]);
   useEffect(() => {
     void loadCompany();
   }, [session?.tenantId]);
-  usePolling(() => void loadCounts(), 20_000, true);
+  usePolling(() => {
+    if (workspaceMetricsAge() >= 15_000) void loadCounts();
+  }, 20_000, true);
 
   // Refresh counts after any change: once shortly after it, and once more when
   // the worker has usually finished the audit or resumed review it queued.
