@@ -21,7 +21,6 @@ services:
         - migrations/**
         - scripts/**
         - alembic.ini
-        - main.py
         - seed_data.json
         - requirements.lock
         - Dockerfile

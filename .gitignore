@@ -67,3 +67,6 @@ DEMO_SHOWCASE.md
 VALIDATION.md
 docs/images/demo-showcase-*
 # END shared local-artifact rules
+
+# Local agent context notes
+IMPLEMENTATION_CONTEXT.md

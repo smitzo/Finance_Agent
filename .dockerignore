@@ -4,7 +4,6 @@
 !migrations
 !scripts
 !alembic.ini
-!main.py
 !seed_data.json
 !requirements.lock
 **/__pycache__
