@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     queue_recovery_pending_seconds: int = 300
     queue_recovery_stall_seconds: int = 900
     queue_recovery_batch: int = 100
+    # Deletes checkpoints that no pending, processing or awaiting-review bill uses.
+    checkpoint_prune_interval_seconds: int = 3600
 
     # Multi-tenancy
     default_tenant_id: str = "default"

@@ -25,4 +25,4 @@ On each sweep the API republishes:
 - bills left `pending` for 5 minutes;
 - audits or reviewer resumes stuck in `processing` for 15 minutes.
 
-Each one is recorded as `queue_message_recovered` in the audit trail. Sweeps run every minute by default, and every 30 minutes on Render so an awake API does not keep Neon's compute running. The `QUEUE_RECOVERY_*` settings are in `app/config.py`.
+Each one is recorded as `queue_message_recovered` in the audit trail. Sweeps run every minute by default, and every 30 minutes on Render so an awake API does not keep Neon's compute running. The `QUEUE_RECOVERY_*` settings are in `app/config.py`. The same loop deletes LangGraph checkpoints that no pending, processing or awaiting-review bill uses, once an hour (`CHECKPOINT_PRUNE_INTERVAL_SECONDS`), so the checkpoint tables do not grow with every audit.

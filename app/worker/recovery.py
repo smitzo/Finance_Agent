@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -31,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import get_settings
 from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
+from app.services.checkpoint_cleanup import prune_orphaned_threads
 from app.worker import tasks
 
 logger = logging.getLogger(__name__)
@@ -162,8 +164,22 @@ async def recover_lost_messages(
     return report
 
 
-async def run_recovery_loop(stop: asyncio.Event, interval_seconds: float) -> None:
-    """Sweep every interval until stopped; the first sweep waits one interval."""
+async def prune_checkpoints() -> int:
+    from app.db.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        return await prune_orphaned_threads(db)
+
+
+async def run_recovery_loop(stop: asyncio.Event, interval_seconds: float, prune_every: float | None = None) -> None:
+    """Sweep every interval until stopped; the first sweep waits one interval.
+
+    Unused checkpoints are pruned with the first sweep and then every
+    ``prune_every`` seconds (``checkpoint_prune_interval_seconds``).
+    """
+    if prune_every is None:
+        prune_every = get_settings().checkpoint_prune_interval_seconds
+    last_prune: float | None = None
     while True:
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval_seconds)
@@ -174,6 +190,14 @@ async def run_recovery_loop(stop: asyncio.Event, interval_seconds: float) -> Non
             await recover_lost_messages()
         except Exception as exc:  # the database may be briefly unreachable
             logger.warning("Queue recovery sweep failed: %s", exc)
+        if last_prune is None or time.monotonic() - last_prune >= prune_every:
+            last_prune = time.monotonic()
+            try:
+                removed = await prune_checkpoints()
+                if removed:
+                    logger.info("Checkpoint cleanup: removed %d unused threads", removed)
+            except Exception as exc:
+                logger.warning("Checkpoint cleanup failed: %s", exc)
 
 
 class QueueRecovery:

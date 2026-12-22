@@ -78,7 +78,11 @@ async def test_loop_sweeps_each_interval_and_stops(monkeypatch) -> None:
         if len(sweeps) == 1:
             raise RuntimeError("database briefly unreachable")
 
+    async def fake_prune():
+        return 0
+
     monkeypatch.setattr(recovery, "recover_lost_messages", fake_sweep)
+    monkeypatch.setattr(recovery, "prune_checkpoints", fake_prune)
     stop = asyncio.Event()
     loop = asyncio.create_task(recovery.run_recovery_loop(stop, 0.01))
     while len(sweeps) < 3:
@@ -86,3 +90,30 @@ async def test_loop_sweeps_each_interval_and_stops(monkeypatch) -> None:
     stop.set()
     await asyncio.wait_for(loop, timeout=1)
     assert len(sweeps) >= 3  # a failed sweep does not end the loop
+
+
+@pytest.mark.asyncio
+async def test_loop_prunes_checkpoints_first_then_per_interval(monkeypatch) -> None:
+    sweeps, prunes = [], []
+
+    async def fake_sweep():
+        sweeps.append(1)
+
+    async def fake_prune():
+        prunes.append(1)
+        if len(prunes) == 1:
+            raise RuntimeError("cleanup failed")  # must not end the loop
+        return 3
+
+    monkeypatch.setattr(recovery, "recover_lost_messages", fake_sweep)
+    monkeypatch.setattr(recovery, "prune_checkpoints", fake_prune)
+    stop = asyncio.Event()
+    loop = asyncio.create_task(recovery.run_recovery_loop(stop, 0.01, prune_every=0.2))
+    while len(sweeps) < 5:
+        await asyncio.sleep(0.01)
+    assert len(prunes) == 1  # with the first sweep only, until the prune interval passes
+    while len(prunes) < 2:
+        await asyncio.sleep(0.01)
+    stop.set()
+    await asyncio.wait_for(loop, timeout=1)
+    assert len(sweeps) > 5

@@ -36,6 +36,7 @@ from app.observability import current_correlation_id
 from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workflow
 from app.services.admin_data_service import clear_all_data
 from app.services.bill_views import bill_detail, bill_summary
+from app.services.checkpoint_cleanup import forget_threads
 from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
 from app.services.freight_service import (
     INGEST_ALLOWED_FIELDS,
@@ -637,6 +638,7 @@ async def delete_freight_bill(
     if fb.status == FreightBillStatus.processing:
         raise HTTPException(status_code=409, detail="This bill is being audited right now; try again in a moment")
     await db.execute(delete(AuditLog).where(AuditLog.tenant_id == user.tenant_id, AuditLog.freight_bill_id == bill_id))
+    await forget_threads(db, [fb.thread_id])
     await db.delete(fb)
     await db.commit()
     logger.info("[%s] Freight bill deleted by %s", bill_id, user.username)

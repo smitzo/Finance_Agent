@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.db_models import FreightBill, FreightBillStatus, AuditLog
+from app.services.checkpoint_cleanup import forget_threads
 from app.services.duplicates import carrier_identity, find_duplicate_bills
 from app.tenancy import normalize_tenant_id
 
@@ -355,6 +356,7 @@ async def reset_for_reaudit(
     fb.reviewer_notes = None
     fb.reviewed_by = None
     fb.reviewed_at = None
+    await forget_threads(db, [fb.thread_id])
     fb.thread_id = None
     fb.processing_started_at = None
     fb.processing_completed_at = None

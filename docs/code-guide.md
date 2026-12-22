@@ -46,6 +46,7 @@ This guide identifies methods that define product behavior. Small serializers an
 | `execution.resume_agent_for_bill` | Resumes with `Command(resume=...)` | Uses the exact thread stored on the bill; persists only events created after the interrupt |
 | `checkpoint.initialize_agent_runtime` | Opens process-local psycopg pool and compiles graph | Pool is reused within one worker child only |
 | `checkpoint.setup_checkpoint_schema` | Creates/upgrades LangGraph tables | Runs once before workers start |
+| `checkpoint_cleanup.forget_threads` / `prune_orphaned_threads` | Deletes checkpoints no bill needs: after a final decision (worker), on re-audit, bill delete and data removal, and hourly from the recovery loop | Threads of pending, processing and awaiting-review bills are kept; claims commit the thread ID before the graph writes |
 | `agent.build_agent` | Declares nodes, edges, and conditional routing | `flag` is the only decision routed to interrupt |
 
 ## Agent nodes

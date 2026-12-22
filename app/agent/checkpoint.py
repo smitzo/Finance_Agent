@@ -57,6 +57,12 @@ async def get_agent():
     return await initialize_agent_runtime()
 
 
+async def delete_thread(thread_id: str) -> None:
+    """Drop a finished thread's checkpoints (see ``app.services.checkpoint_cleanup``)."""
+    if _checkpointer is not None:
+        await _checkpointer.adelete_thread(thread_id)
+
+
 async def close_agent_runtime() -> None:
     global _pool, _checkpointer, _agent
     if _pool is not None:

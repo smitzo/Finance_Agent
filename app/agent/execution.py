@@ -17,7 +17,7 @@ from langgraph.types import Command
 from sqlalchemy import or_, update
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
-from app.agent.checkpoint import get_agent
+from app.agent.checkpoint import delete_thread, get_agent
 from app.config import get_settings
 from app.db.session import AsyncSessionLocal
 from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
@@ -108,6 +108,14 @@ async def claim_bill(bill_id: str, tenant_id: str, thread_id: str, task_id: str 
         return claimed
 
 
+async def _forget_thread(thread_id: str) -> None:
+    """The decision is persisted; the thread is no longer needed. Never fails the run."""
+    try:
+        await delete_thread(thread_id)
+    except Exception as exc:  # the hourly sweep removes it instead
+        logger.warning("Could not delete finished thread checkpoints: %s", exc)
+
+
 async def _record_failure(bill_id: str, tenant_id: str, exc: BaseException, correlation_id: str, retrying: bool) -> None:
     async with AsyncSessionLocal() as db:
         fb = await get_bill(db, bill_id, tenant_id)
@@ -182,6 +190,8 @@ async def process_agent_for_bill(
         async with AsyncSessionLocal() as db:
             await persist_result(db, bill_id, state_snapshot.values, interrupted=interrupted, tenant_id=tenant_id)
         logger.info("Agent run completed", extra={"interrupted": interrupted})
+        if not interrupted:
+            await _forget_thread(thread_id)
         return "paused" if interrupted else "completed"
     except Exception as exc:
         retrying = can_retry and is_transient(exc)
@@ -245,6 +255,7 @@ async def resume_agent_for_bill(
                 audit_from=persisted_events,
             )
         logger.info("Agent resume completed")
+        await _forget_thread(thread_id)
         return "completed"
     except Exception as exc:
         logger.exception("Agent resume failed")

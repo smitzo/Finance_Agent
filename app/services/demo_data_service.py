@@ -14,6 +14,7 @@ from hashlib import sha256
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.checkpoint_cleanup import forget_threads
 from app.tenancy import normalize_tenant_id
 from app.models.db_models import (
     AuditLog,
@@ -586,6 +587,9 @@ async def clear_demo_data(db: AsyncSession, tenant_id: str | None = None) -> dic
         FreightBill.tenant_id == tenant_id,
         FreightBill.id.like("DEMO-FB-%"),
     )
+    await forget_threads(db, (await db.execute(
+        select(FreightBill.thread_id).where(FreightBill.tenant_id == tenant_id, FreightBill.id.like("DEMO-FB-%"))
+    )).scalars())
 
     audit_result = await db.execute(
         delete(AuditLog)
