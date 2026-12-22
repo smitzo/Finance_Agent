@@ -1,9 +1,10 @@
-import { ArrowRight, BadgeIndianRupee, BarChart3, Building2, Check, CheckCircle2, ClipboardCheck, FileSearch, FileSpreadsheet, Gauge, Gavel, History, KeyRound, ListChecks, Mail, Play, Plus, ShieldCheck, Sparkles, Truck, Users, Zap } from "lucide-react";
+import { ArrowRight, BarChart3, Building2, Check, CheckCircle2, ClipboardCheck, FileSearch, FileSpreadsheet, Gauge, Github, Gavel, History, KeyRound, ListChecks, Mail, Play, Plus, ShieldCheck, Sparkles, Truck, Users, Zap } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, focusRing } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Drawer } from "../../components/ui/Overlay";
 import { FeedbackForm } from "../landing/FeedbackForm";
+import { IntroVideo } from "../landing/IntroVideo";
 import { useAuth } from "../../context/AuthContext";
 import { API_BASE, api } from "../../lib/api";
 import type { SsoConfig } from "../../types";
@@ -80,9 +81,12 @@ export function AuthScreen({
           <div aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(70%_60%_at_50%_30%,black,transparent)]" />
           <div className="relative mx-auto grid max-w-7xl items-center gap-14 px-5 pb-20 pt-14 lg:grid-cols-[1fr_1.05fr] lg:px-8 lg:pb-28 lg:pt-20">
             <div>
-              <p className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent">
-                <BadgeIndianRupee className="h-3.5 w-3.5" /> Freight invoice audit for Indian shippers
-              </p>
+              <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={`group inline-flex max-w-full items-center gap-2.5 rounded-full border border-accent/25 bg-accent/10 px-3.5 py-1.5 text-xs transition hover:border-accent/50 hover:bg-accent/15 ${focusRing}`}>
+                <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-accent"><Github className="h-3.5 w-3.5" /> Open source</span>
+                <span aria-hidden className="h-3.5 w-px shrink-0 bg-accent/30" />
+                <span className="font-medium text-white/75 group-hover:text-white">Freight invoice audit<span className="hidden sm:inline"> for Indian shippers</span></span>
+                <span className="sr-only"> (code on GitHub, opens in a new tab)</span>
+              </a>
               <h1 className="mt-6 text-[42px] font-semibold leading-[1.03] tracking-[-0.045em] sm:text-6xl lg:text-[66px]">
                 Pay every carrier <span className="bg-gradient-to-r from-emerald-300 to-accent bg-clip-text text-transparent">exactly what you owe.</span>
               </h1>
@@ -91,7 +95,7 @@ export function AuthScreen({
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 <Button variant="accent" size="lg" onClick={() => setMode("signup")} icon={<ArrowRight className="h-4 w-4" />}>Create your workspace</Button>
-                <a href="#how-it-works" className={`inline-flex h-12 items-center gap-2 rounded-xl border border-white/15 px-6 text-sm font-semibold text-white/90 transition hover:bg-white/[0.07] ${focusRing}`}>
+                <a href="#tour" className={`inline-flex h-12 items-center gap-2 rounded-xl border border-white/15 px-6 text-sm font-semibold text-white/90 transition hover:bg-white/[0.07] ${focusRing}`}>
                   <Play className="h-4 w-4" /> See it work
                 </a>
               </div>
@@ -114,6 +118,13 @@ export function AuthScreen({
             ))}
           </dl>
         </section>
+
+        <Band id="tour">
+          <SectionIntro eyebrow="Product tour" title="See it catch an overcharge." text="A carrier invoice comes in, the audit finds the problem, and the evidence lands in front of the right reviewer." />
+          <div className="mx-auto mt-14 max-w-5xl rounded-[22px] border border-white/10 bg-forest-900 p-2 shadow-[0_40px_120px_rgba(0,0,0,.45)] sm:p-3">
+            <IntroVideo />
+          </div>
+        </Band>
 
         <Band id="product" tone="raised">
           <SectionIntro eyebrow="Product" title="Everything between a carrier invoice and a payment you can defend." text="One workspace for finance, logistics and your auditors: the checks, the queue, the disputes and the numbers." />
@@ -210,6 +221,12 @@ export function AuthScreen({
             <Button variant="accent" size="lg" onClick={() => setMode("signup")} icon={<ArrowRight className="h-4 w-4" />}>Create your workspace</Button>
             <button onClick={() => setMode("signin")} className={`inline-flex h-12 items-center rounded-xl border border-white/15 px-6 text-sm font-semibold text-white/90 hover:bg-white/[0.07] ${focusRing}`}>Sign in</button>
           </div>
+          <p className="relative mt-8 text-sm text-white/50">
+            Prefer to run it yourself? FreightFlow is open source.{" "}
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 rounded font-semibold text-accent hover:underline ${focusRing}`}>
+              <Github className="h-4 w-4" /> View the code on GitHub<span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </p>
         </section>
       </main>
 
@@ -222,9 +239,17 @@ export function AuthScreen({
           <nav className="flex flex-wrap gap-x-6 gap-y-2" aria-label="Footer">
             {navLinks.map(([target, label]) => <a key={target} href={`#${target}`} className={`rounded hover:text-white ${focusRing}`}>{label}</a>)}
           </nav>
-          <a href={`mailto:${CONTACT_EMAIL}`} className={`rounded hover:text-white md:justify-self-end ${focusRing}`}>{CONTACT_EMAIL}</a>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 md:justify-self-end">
+            <a href={`mailto:${CONTACT_EMAIL}`} className={`rounded hover:text-white ${focusRing}`}>{CONTACT_EMAIL}</a>
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1.5 rounded text-white/70 hover:text-white ${focusRing}`}>
+              <Github className="h-4 w-4" /> GitHub<span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          </div>
         </div>
-        <p className="mx-auto mt-8 max-w-6xl border-t border-white/[0.06] pt-6 text-xs text-white/35">© {new Date().getFullYear()} FreightFlow · Freight invoice audit for Indian shippers</p>
+        <div className="mx-auto mt-8 flex max-w-6xl flex-col gap-2 border-t border-white/[0.06] pt-6 text-xs text-white/35 sm:flex-row sm:justify-between">
+          <p>© {new Date().getFullYear()} FreightFlow · Freight invoice audit for Indian shippers</p>
+          <p>Open source under the <a href={`${GITHUB_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className={`rounded underline decoration-white/20 underline-offset-2 hover:text-white ${focusRing}`}>AGPL-3.0 license</a></p>
+        </div>
       </footer>
 
       <Drawer open={mode === "signin"} onClose={close} width="md" eyebrow="Welcome back" title="Sign in to FreightFlow" description="Use your work email. We open the workspace your account belongs to.">
@@ -257,6 +282,7 @@ function Band({ id, tone, children }: { id: string; tone?: "raised"; children: R
 }
 
 const CONTACT_EMAIL = "joshismit2812@gmail.com";
+const GITHUB_URL = "https://github.com/smitzo/Finance_Agent";
 
 const navLinks: Array<[string, string]> = [["product", "Product"], ["how-it-works", "How it works"], ["security", "Security"], ["faq", "FAQ"], ["contact", "Contact"]];
 

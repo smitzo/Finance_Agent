@@ -79,3 +79,7 @@ cd frontend && npm ci && npm run dev
 | [Demo scenarios](docs/demo-scenarios.md) | What the 120 demo invoices cover |
 
 The [documentation index](docs/README.md) lists everything else, including design, architecture decisions and the FAQ.
+
+## License
+
+FreightFlow is open source under the [GNU Affero General Public License v3.0](LICENSE). If you run a modified version as a service, you must offer its source code to that service's users.
