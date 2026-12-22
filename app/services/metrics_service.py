@@ -5,6 +5,7 @@ Value definitions (rupees, bill totals as billed):
 - approved_value: what was cleared to pay (``approved_amount``; for a credit
   note that is the reduced amount).
 - held_value: bills waiting on a person: awaiting review, disputed or failed.
+- disputed_value: the part of held_value sent back to carriers (status disputed).
 - recovered_value: overbilling avoided through disputes: the credit-note
   difference plus withdrawn disputed bills. Bills rejected at review are
   reported separately as rejected_value, since a rejection may be re-billed.
@@ -81,6 +82,7 @@ async def get_metrics(
         func.coalesce(func.sum(FreightBill.total_amount), 0),
         func.coalesce(func.sum(case((FreightBill.status == FreightBillStatus.approved, FreightBill.approved_amount), else_=0)), 0),
         func.coalesce(func.sum(case((held, FreightBill.total_amount), else_=0)), 0),
+        func.coalesce(func.sum(case((FreightBill.status == FreightBillStatus.disputed, FreightBill.total_amount), else_=0)), 0),
         func.coalesce(func.sum(_RECOVERED), 0),
         func.coalesce(func.sum(case(
             ((FreightBill.status == FreightBillStatus.rejected) & FreightBill.resolution.is_(None), FreightBill.total_amount),
@@ -90,7 +92,7 @@ async def get_metrics(
         func.sum(case((FreightBill.status.in_(IN_FLIGHT_STATUSES), 0), else_=1)),
         func.avg(func.extract("epoch", FreightBill.processing_completed_at - FreightBill.processing_started_at)),
     ).where(scope))).one()
-    (total, avg_conf, billed, approved, held_value, recovered, rejected_value,
+    (total, avg_conf, billed, approved, held_value, disputed_value, recovered, rejected_value,
      auto_approved, finished, avg_processing) = totals
 
     by_status = {
@@ -192,6 +194,7 @@ async def get_metrics(
         "billed_value": _money(billed),
         "approved_value": _money(approved),
         "held_value": _money(held_value),
+        "disputed_value": _money(disputed_value),
         "recovered_value": _money(recovered),
         "rejected_value": _money(rejected_value),
         "auto_approval_rate": round(auto_approved / finished, 4) if finished else None,

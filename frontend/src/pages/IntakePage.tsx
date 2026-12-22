@@ -100,7 +100,7 @@ export function IntakePage({ params }: { params: URLSearchParams }) {
   return (
     <>
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow="Audit"
         title="Add invoices"
         description="Invoices are saved immediately and audited in the background against your contracts, shipments and BOLs."
       />

@@ -1,19 +1,22 @@
 import {
+  BadgeCheck,
   BarChart3,
   Boxes,
-  CheckCheck,
   ChevronDown,
   ClipboardCheck,
-  FileInput,
   FileText,
   Gauge,
+  Gavel,
   Handshake,
+  Info,
   LogOut,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
   Search,
   Settings,
-  ShieldAlert,
   Sun,
   Truck,
   Users,
@@ -25,6 +28,7 @@ import { focusRing } from "../components/ui/Button";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 import { DATA_CHANGED_EVENT, api } from "../lib/api";
+import { formatCompactCurrency } from "../lib/format";
 import { roleLabels, type Permission } from "../lib/permissions";
 import { href, navigate } from "../lib/router";
 import { usePolling } from "../lib/useAsync";
@@ -34,46 +38,106 @@ type NavItem = {
   id: string;
   label: string;
   icon: typeof Gauge;
+  /** A queue that needs a person: solid amber or rose count. */
   count?: (metrics: Metrics | null) => number | undefined;
   tone?: "warn" | "danger";
+  /** A plain running total, shown muted. */
+  total?: (metrics: Metrics | null) => number | undefined;
+  /** One line of money and age under a queue. */
+  meta?: (metrics: Metrics) => string | null;
   permission?: Permission;
 };
 
-const navGroups: Array<{ label: string; items: NavItem[] }> = [
+type NavGroup = { id: string; label?: string; collapsible?: boolean; items: NavItem[] };
+
+function age(hours: number): string {
+  return hours < 24 ? `${Math.max(1, Math.round(hours))} h` : `${Math.round(hours / 24)} d`;
+}
+
+const reviewCount = (m: Metrics | null) => (m ? (m.by_status.awaiting_review ?? 0) + (m.by_status.failed ?? 0) : undefined);
+
+const navGroups: NavGroup[] = [
   {
-    label: "Workspace",
+    id: "home",
     items: [
       { id: "overview", label: "Overview", icon: Gauge },
-      { id: "intake", label: "Intake", icon: FileInput, permission: "bills:write" },
-      { id: "invoices", label: "Invoices", icon: FileText },
+      { id: "analytics", label: "Analytics", icon: BarChart3 },
+    ],
+  },
+  {
+    id: "audit",
+    label: "Audit",
+    items: [
+      { id: "invoices", label: "All invoices", icon: FileText, total: (m) => m?.total_bills },
       {
         id: "exceptions",
         label: "Exceptions",
         icon: ClipboardCheck,
         tone: "warn",
-        count: (m) => (m ? (m.by_status.awaiting_review ?? 0) + (m.by_status.failed ?? 0) : undefined),
+        count: reviewCount,
+        meta: (m) => {
+          const held = m.held_value - (m.disputed_value ?? 0);
+          if (!reviewCount(m)) return null;
+          const oldest = m.oldest_review_age_hours != null ? ` · oldest ${age(m.oldest_review_age_hours)}` : "";
+          return `${formatCompactCurrency(held)} held${oldest}`;
+        },
       },
-      { id: "disputes", label: "Disputes", icon: ShieldAlert, tone: "danger", count: (m) => m?.by_status.disputed },
-      { id: "approved", label: "Approved", icon: CheckCheck },
+      {
+        id: "disputes",
+        label: "Disputes",
+        icon: Gavel,
+        tone: "danger",
+        count: (m) => m?.by_status.disputed,
+        meta: (m) => (m.by_status.disputed && m.disputed_value != null ? `${formatCompactCurrency(m.disputed_value)} in dispute` : null),
+      },
+      { id: "approved", label: "Approved", icon: BadgeCheck, total: (m) => m?.by_status.approved },
     ],
   },
   {
+    id: "master",
     label: "Master data",
+    collapsible: true,
     items: [
       { id: "carriers", label: "Carriers", icon: Truck },
       { id: "contracts", label: "Contracts", icon: Handshake },
       { id: "shipments", label: "Shipments", icon: Boxes },
     ],
   },
-  { label: "Insights", items: [{ id: "analytics", label: "Analytics", icon: BarChart3 }] },
-  {
-    label: "Admin",
-    items: [
-      { id: "team", label: "Team", icon: Users, permission: "team:manage" },
-      { id: "settings", label: "Settings", icon: Settings },
-    ],
-  },
 ];
+
+const footerItems: NavItem[] = [
+  { id: "team", label: "Team", icon: Users, permission: "team:manage" },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+/** A UI preference kept in this browser. */
+function useStoredFlag(key: string, initial: boolean): [boolean, (value: boolean) => void] {
+  const [value, setValue] = useState(() => {
+    const stored = localStorage.getItem(key);
+    return stored == null ? initial : stored === "1";
+  });
+  const update = (next: boolean) => {
+    setValue(next);
+    localStorage.setItem(key, next ? "1" : "0");
+  };
+  return [value, update];
+}
+
+/** Typing N anywhere but a form field opens a new invoice. */
+function useNewInvoiceShortcut(enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "n" || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable=true], [role=dialog]")) return;
+      event.preventDefault();
+      navigate("intake");
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [enabled]);
+}
 
 type Health = "ok" | "degraded" | "down" | "unknown";
 
@@ -109,12 +173,19 @@ export function AppLayout({ active, children }: AppLayoutProps) {
   const { theme, toggleTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [companyName, setCompanyName] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useStoredFlag("freightflow-sidebar-collapsed", false);
   const health = useSystemHealth();
+  useNewInvoiceShortcut(can("bills:write"));
 
   const loadCounts = () => api.metrics().then(setMetrics).catch(() => undefined);
+  const loadCompany = () => api.company().then((company) => setCompanyName(company?.display_name || company?.legal_name || null)).catch(() => undefined);
   useEffect(() => {
     void loadCounts();
   }, [session?.tenantId, active]);
+  useEffect(() => {
+    void loadCompany();
+  }, [session?.tenantId]);
   usePolling(() => void loadCounts(), 20_000, true);
 
   // Refresh counts after any change: once shortly after it, and once more when
@@ -124,6 +195,7 @@ export function AppLayout({ active, children }: AppLayoutProps) {
     const onChange = () => {
       timers.splice(0).forEach((timer) => window.clearTimeout(timer));
       timers.push(window.setTimeout(() => void loadCounts(), 500), window.setTimeout(() => void loadCounts(), 4000));
+      void loadCompany();
     };
     window.addEventListener(DATA_CHANGED_EVENT, onChange);
     return () => {
@@ -134,88 +206,32 @@ export function AppLayout({ active, children }: AppLayoutProps) {
 
   useEffect(() => setMenuOpen(false), [active]);
 
-  const sidebar = (
-    <div className="flex h-full flex-col">
-      <a href={href("overview")} className={`flex items-center gap-3 rounded-xl px-2 py-2 ${focusRing}`}>
-        <span className="relative grid h-10 w-10 place-items-center rounded-xl bg-accent text-accent-ink">
-          <Truck className="h-5 w-5" />
-        </span>
-        <span>
-          <span className="block text-[10px] font-semibold uppercase tracking-[0.24em] text-accent">FreightFlow</span>
-          <span className="block font-semibold tracking-tight">Audit control tower</span>
-        </span>
-      </a>
-
-      <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2.5">
-        <p className="text-[10px] uppercase tracking-[0.18em] text-white/40">Workspace</p>
-        <p className="mt-0.5 truncate text-sm font-medium">{session?.tenantId}</p>
-      </div>
-
-      <nav className="mt-4 grid gap-4 overflow-y-auto pb-4" aria-label="Main">
-        {navGroups.map((group) => {
-          const items = group.items.filter((item) => !item.permission || can(item.permission));
-          if (!items.length) return null;
-          return (
-            <div key={group.label}>
-              <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/35">{group.label}</p>
-              <div className="grid gap-0.5">
-                {items.map((item) => {
-                  const Icon = item.icon;
-                  const selected = active === item.id;
-                  const count = item.count?.(metrics);
-                  return (
-                    <a
-                      key={item.id}
-                      href={href(item.id)}
-                      aria-current={selected ? "page" : undefined}
-                      className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${focusRing} ${
-                        selected ? "bg-accent/[0.14] text-white ring-1 ring-inset ring-accent/25" : "text-white/65 hover:bg-white/[0.07] hover:text-white"
-                      }`}
-                    >
-                      <Icon className={`h-4 w-4 shrink-0 ${selected ? "text-accent" : ""}`} />
-                      <span className="flex-1">{item.label}</span>
-                      {count ? (
-                        <span
-                          className={`min-w-6 rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold tabular-nums ${
-                            item.tone === "danger" ? "bg-rose-400/20 text-rose-200" : "bg-amber-300/20 text-amber-200"
-                          }`}
-                        >
-                          {count}
-                        </span>
-                      ) : null}
-                    </a>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </nav>
-
-      <div className="mt-auto rounded-xl border border-white/10 bg-white/[0.04] p-3" title={healthCopy[health].text}>
-        <p className="flex items-center gap-2 text-xs font-medium text-white/80">
-          <span className={`h-2 w-2 rounded-full ${healthCopy[health].dot}`} /> {healthCopy[health].label}
-        </p>
-        <p className="mt-1 text-[11px] leading-4 text-white/40">{healthCopy[health].text}</p>
-      </div>
-    </div>
-  );
+  const sidebarProps = {
+    active,
+    metrics,
+    health,
+    company: companyName || session?.tenantId || "Workspace",
+    role: session?.user ? roleLabels[session.user.role] ?? session.user.role : "",
+    can,
+  };
 
   return (
     <div className="min-h-screen bg-[#f4f7f6] text-slate-950 dark:bg-forest-950 dark:text-white">
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:rounded-lg focus:bg-white focus:px-3 focus:py-2 focus:text-sm focus:shadow">
         Skip to content
       </a>
-      <div className="lg:grid lg:min-h-screen lg:grid-cols-[256px_1fr]">
-        <aside className="hidden bg-forest-950 p-4 text-white lg:sticky lg:top-0 lg:block lg:h-screen">{sidebar}</aside>
+      <div className={`lg:grid lg:min-h-screen ${collapsed ? "lg:grid-cols-[72px_1fr]" : "lg:grid-cols-[256px_1fr]"}`}>
+        <aside className={`hidden bg-forest-950 text-white lg:sticky lg:top-0 lg:block lg:h-screen ${collapsed ? "px-3 py-4" : "p-4"}`}>
+          <Sidebar {...sidebarProps} collapsed={collapsed} onToggleCollapse={() => setCollapsed(!collapsed)} />
+        </aside>
 
         {menuOpen ? (
           <div className="fixed inset-0 z-50 bg-black/50 lg:hidden" onClick={() => setMenuOpen(false)}>
-            <aside className="h-full w-[280px] max-w-[85vw] bg-forest-950 p-4 text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
-              <button onClick={() => setMenuOpen(false)} aria-label="Close menu" className={`mb-2 ml-auto grid h-9 w-9 place-items-center rounded-lg bg-white/10 ${focusRing}`}>
+            <aside className="flex h-full w-[280px] max-w-[85vw] flex-col bg-forest-950 p-4 text-white shadow-2xl" onClick={(event) => event.stopPropagation()}>
+              <button onClick={() => setMenuOpen(false)} aria-label="Close menu" className={`mb-2 ml-auto grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-white/10 ${focusRing}`}>
                 <X className="h-4 w-4" />
               </button>
-              {sidebar}
+              <Sidebar {...sidebarProps} collapsed={false} />
             </aside>
           </div>
         ) : null}
@@ -227,6 +243,144 @@ export function AppLayout({ active, children }: AppLayoutProps) {
       </div>
       <ToastViewport />
     </div>
+  );
+}
+
+type SidebarProps = {
+  active: string;
+  metrics: Metrics | null;
+  health: Health;
+  company: string;
+  role: string;
+  can: (permission: Permission) => boolean;
+  collapsed: boolean;
+  /** Absent in the mobile drawer, which is always full width. */
+  onToggleCollapse?: () => void;
+};
+
+function Sidebar({ active, metrics, health, company, role, can, collapsed, onToggleCollapse }: SidebarProps) {
+  const [masterOpen, setMasterOpen] = useStoredFlag("freightflow-nav-master-open", true);
+  const visible = (items: NavItem[]) => items.filter((item) => !item.permission || can(item.permission));
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col">
+      <div className={`flex items-center gap-2.5 border-b border-white/[0.08] pb-4 ${collapsed ? "flex-col" : "px-1 pt-1"}`}>
+        <a href={href("overview")} aria-label={collapsed ? `${company}, overview` : undefined} className={`grid h-9 w-9 shrink-0 place-items-center rounded-[10px] bg-accent text-accent-ink ${focusRing}`}>
+          <Truck className="h-[18px] w-[18px]" />
+        </a>
+        {collapsed ? null : (
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold">{company}</span>
+            <span className="block truncate text-[11.5px] text-white/50">{role || "FreightFlow"}</span>
+          </span>
+        )}
+        {onToggleCollapse ? (
+          <button
+            onClick={onToggleCollapse}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/45 hover:bg-white/[0.07] hover:text-white ${focusRing}`}
+          >
+            {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
+        ) : null}
+      </div>
+
+      {can("bills:write") ? (
+        <a
+          href={href("intake")}
+          aria-current={active === "intake" ? "page" : undefined}
+          aria-label={collapsed ? "New invoice (N)" : undefined}
+          title="New invoice (N)"
+          className={`relative mt-4 flex h-10 shrink-0 items-center justify-center gap-2 rounded-[11px] bg-accent text-sm font-bold text-accent-ink transition hover:bg-accent-hover ${active === "intake" ? "ring-2 ring-accent/40 ring-offset-2 ring-offset-forest-950" : ""} ${focusRing}`}
+        >
+          <Plus className="h-4 w-4" />
+          {collapsed ? null : (
+            <>
+              New invoice
+              <kbd className="absolute right-2.5 hidden rounded-md border border-accent-ink/25 px-1.5 font-sans text-[11px] font-semibold lg:block">N</kbd>
+            </>
+          )}
+        </a>
+      ) : null}
+
+      <nav className="-mx-1 mt-3 grid min-h-0 flex-1 content-start gap-1 overflow-y-auto px-1 pb-4" aria-label="Main">
+        {navGroups.map((group) => {
+          const items = visible(group.items);
+          if (!items.length) return null;
+          const holdsActive = items.some((item) => item.id === active);
+          const open = !group.collapsible || collapsed || masterOpen || holdsActive;
+          return (
+            <div key={group.id} className={group.label ? (collapsed ? "mt-2 border-t border-white/[0.08] pt-2" : "mt-3") : undefined}>
+              {group.label && !collapsed ? (
+                group.collapsible ? (
+                  <button
+                    onClick={() => setMasterOpen(!open)}
+                    aria-expanded={open}
+                    disabled={holdsActive}
+                    className={`mb-1 flex w-full items-center rounded-md px-3 py-1 text-[11px] font-bold uppercase tracking-[0.08em] text-white/40 enabled:hover:text-white/70 ${focusRing}`}
+                  >
+                    {group.label}
+                    <ChevronDown className={`ml-auto h-3.5 w-3.5 transition motion-reduce:transition-none ${open ? "" : "-rotate-90"}`} />
+                  </button>
+                ) : (
+                  <p className="mb-1 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.08em] text-white/40">{group.label}</p>
+                )
+              ) : null}
+              {open ? <div className="grid gap-0.5">{items.map((item) => <NavLink key={item.id} item={item} active={active} metrics={metrics} collapsed={collapsed} />)}</div> : null}
+            </div>
+          );
+        })}
+      </nav>
+
+      <div className={`grid gap-0.5 border-t border-white/[0.08] pt-2 ${collapsed ? "justify-items-center" : ""}`}>
+        {visible(footerItems).map((item) => <NavLink key={item.id} item={item} active={active} metrics={metrics} collapsed={collapsed} />)}
+        <p className={`flex items-center gap-2 pt-2 text-xs text-white/55 ${collapsed ? "justify-center pb-1" : "px-3"}`} title={healthCopy[health].text}>
+          <span className={`h-2 w-2 shrink-0 rounded-full ${healthCopy[health].dot}`} aria-hidden />
+          <span className={collapsed ? "sr-only" : ""}>{healthCopy[health].label}<span className="sr-only">: {healthCopy[health].text}</span></span>
+          {collapsed ? null : <Info className="ml-auto h-3.5 w-3.5 text-white/35" aria-hidden />}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function NavLink({ item, active, metrics, collapsed }: { item: NavItem; active: string; metrics: Metrics | null; collapsed: boolean }) {
+  const Icon = item.icon;
+  const selected = active === item.id;
+  const count = item.count?.(metrics);
+  const total = item.total?.(metrics);
+  const meta = !collapsed && metrics && count ? item.meta?.(metrics) : null;
+  const pill = item.tone === "danger" ? "bg-rose-400 text-rose-950" : "bg-amber-400 text-amber-950";
+  const label = count ? `${item.label}, ${count} waiting` : item.label;
+  return (
+    <a
+      href={href(item.id)}
+      aria-current={selected ? "page" : undefined}
+      aria-label={collapsed ? label : undefined}
+      title={collapsed ? label : undefined}
+      className={`relative flex items-center rounded-[9px] text-sm font-medium transition ${focusRing} ${collapsed ? "h-10 w-11 justify-center" : "gap-3 px-3 py-2"} ${
+        selected ? "bg-white/[0.08] text-white" : "text-white/70 hover:bg-white/[0.06] hover:text-white"
+      }`}
+    >
+      {selected && !collapsed ? <span className="absolute -left-1 bottom-2 top-2 w-[3px] rounded-r bg-accent" aria-hidden /> : null}
+      <Icon className={`h-[17px] w-[17px] shrink-0 ${selected ? "text-accent" : ""}`} />
+      {collapsed ? (
+        count ? <span className={`absolute right-0 top-0.5 rounded-full px-1.5 text-[10px] font-extrabold leading-[15px] tabular-nums ${pill}`} aria-hidden>{count}</span> : null
+      ) : (
+        <>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{item.label}</span>
+            {meta ? <span className={`block truncate text-[11px] ${selected ? "text-white/60" : "text-white/45"}`}>{meta}</span> : null}
+          </span>
+          {count ? (
+            <span className={`min-w-6 shrink-0 rounded-full px-2 py-0.5 text-center text-[11.5px] font-extrabold tabular-nums ${pill}`}>{count}</span>
+          ) : total ? (
+            <span className="shrink-0 text-xs tabular-nums text-white/35">{total.toLocaleString("en-IN")}</span>
+          ) : null}
+        </>
+      )}
+    </a>
   );
 }
 

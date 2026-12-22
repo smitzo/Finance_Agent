@@ -85,7 +85,7 @@ export function DisputesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow="Audit"
         title="Disputes"
         description="Invoices sent back to carriers. Record the outcome when the carrier issues a credit note, withdraws the invoice or justifies the charge."
         actions={<Button variant="secondary" onClick={reload} icon={<RefreshCw className="h-4 w-4" />}>Refresh</Button>}

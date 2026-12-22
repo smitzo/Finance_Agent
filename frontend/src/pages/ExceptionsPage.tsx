@@ -59,7 +59,7 @@ export function ExceptionsPage({ params }: { params: URLSearchParams }) {
   return (
     <>
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow="Audit"
         title="Exceptions"
         description="Review held invoices by risk or age. Risk prioritizes investigation; it does not release payment holds."
         actions={<Button variant="secondary" onClick={reloadAll} icon={<RefreshCw className={`h-4 w-4 ${review.loading ? "animate-spin motion-reduce:animate-none" : ""}`} />}>Refresh</Button>}

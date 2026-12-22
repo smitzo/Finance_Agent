@@ -51,7 +51,7 @@ Requests are rate limited per client (`429` with `Retry-After`; health checks ar
 | `POST`, `PATCH/DELETE` | `/shipments/{id}/bols`, `/bols/{id}` | Bills of lading |
 | `GET/PUT` | `/company` | Workspace company profile and audit partner |
 | `GET/POST`, `PATCH/DELETE` | `/partner-firms`, `/partner-firms/{id}` | Audit partner firms |
-| `GET` | `/metrics` | Counts plus billed, approved, held, recovered and rejected value, automation rate, backlog age, top exceptions, carrier and lane totals, monthly and 30-day series; `date_from`, `date_to` (bill date) and `carrier_id` filter every figure |
+| `GET` | `/metrics` | Counts plus billed, approved, held (of which disputed), recovered and rejected value, automation rate, backlog age, top exceptions, carrier and lane totals, monthly and 30-day series; `date_from`, `date_to` (bill date) and `carrier_id` filter every figure |
 | `GET/PUT` | `/scoring-policy` | Active scoring policy; preview and history endpoints are described in [Scoring policy](scoring-policy.md) |
 | `GET` | `/review-queue` | Oldest-first review cases (kept for API clients) |
 | `POST` | `/admin/rebuild-graph` | Rebuild the workspace projection |

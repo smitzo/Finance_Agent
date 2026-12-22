@@ -114,7 +114,7 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
   return (
     <>
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow="Audit"
         title="Invoices"
         description="Every carrier invoice and its audit outcome. Click a row for evidence, history and actions."
         actions={

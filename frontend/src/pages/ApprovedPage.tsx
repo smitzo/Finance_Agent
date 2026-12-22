@@ -81,7 +81,7 @@ export function ApprovedPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Workspace"
+        eyebrow="Audit"
         title="Approved for payment"
         description="Invoices cleared by the audit or a reviewer, at the amount you owe. Export the list for your payment run."
         actions={

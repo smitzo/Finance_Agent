@@ -355,6 +355,8 @@ export type Metrics = {
   billed_value: number;
   approved_value: number;
   held_value: number;
+  /** The part of held_value in dispute with carriers. */
+  disputed_value?: number;
   recovered_value: number;
   auto_approval_rate: number | null;
   review_backlog: number;

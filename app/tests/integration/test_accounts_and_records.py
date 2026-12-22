@@ -268,6 +268,9 @@ async def test_bill_list_correction_dispute_resolution_and_metrics(api):
     assert edit_event["actor"] == _email(api, "asha")
     assert edit_event["detail"]["changes"]["fuel_surcharge"] == {"from": 480.0, "to": 400.0}
 
+    open_dispute = (await api.get("/metrics", headers=admin)).json()
+    assert open_dispute["disputed_value"] == 50002 and open_dispute["held_value"] == 50002
+
     too_high = await api.post(f"/freight-bills/{second}/resolve-dispute", headers=admin,
                               json={"outcome": "credit_note", "approved_amount": 60000})
     assert too_high.status_code == 422
