@@ -18,6 +18,7 @@ Policy (see docs/architecture-decisions.md):
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -80,6 +81,15 @@ def parse_bill_date(value: object) -> date | None:
 def normalize_bill_number(value: str | None) -> str:
     """Compare invoice numbers without case, spaces or punctuation."""
     return "".join(ch for ch in str(value or "").upper() if ch.isalnum())
+
+
+_LEGAL_WORDS = {"M", "S", "MS", "PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "CO", "COMPANY", "INC", "CORP", "THE"}
+
+
+def carrier_name_key(name: str | None) -> str:
+    """Comparable form of a carrier name: case, punctuation, M/s and legal suffixes ignored."""
+    words = re.sub(r"[^A-Z0-9]+", " ", (name or "").upper()).split()
+    return " ".join(w for w in words if w not in _LEGAL_WORDS)
 
 
 def _num(value: object) -> float | None:

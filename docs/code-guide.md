@@ -26,7 +26,9 @@ This guide identifies methods that define product behavior. Small serializers an
 |---|---|---|
 | `freight_service.create_bill` | Creates the ORM row and preserves unknown input fields in evidence | Only allow-listed fields reach ORM constructor |
 | `freight_service.find_by_idempotency_key` | Finds retry-equivalent work | Key is scoped by tenant and workflow |
-| `freight_service.find_duplicate_bill` | Pre-agent duplicate guard | Prefer carrier ID; fall back to normalized carrier name |
+| `freight_service.find_duplicate_bill` | Intake and edit duplicate guard | Same rule as the audit (`duplicates.CarrierIdentity`) |
+| `duplicates.CarrierIdentity` | Decides whether two bills come from the same carrier | Equal IDs when both are known; otherwise `carrier_name_key` of the printed or on-record name (M/s, Pvt Ltd, case and punctuation ignored) |
+| `freight_service.adopt_matched_carrier` | Stores the carrier the audit matched from the printed name | Never over a bill from that carrier holding the same number; a re-audit clears it to match afresh |
 | `freight_service.persist_result` | Writes findings, evidence, decision, status, and audit events | Interrupted workflows become `awaiting_review` |
 | `freight_service.apply_reviewer_decision` | Records reviewer input under `SELECT ... FOR UPDATE` and returns the bill to processing | Review metadata and reviewer are persisted before resume enqueue |
 | `freight_service.reset_for_reaudit` | Clears the previous outcome and returns a bill to `pending` | Refuses bills in flight, except pending bills idle for 2 minutes (lost queue message) |

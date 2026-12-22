@@ -17,10 +17,10 @@ circuit breaker all fall back silently to the deterministic path.
 from __future__ import annotations
 
 import json
-import re
 import logging
 import time
 
+from app.agent.rules import carrier_name_key  # noqa: F401  (re-exported)
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -158,15 +158,6 @@ async def _call_llm(
             _open_llm_circuit(str(e))
         logger.error("LLM call failed operation=%s provider=%s error=%s", operation, provider, e)
         return ""
-
-
-_LEGAL_WORDS = {"M", "S", "MS", "PVT", "PRIVATE", "LTD", "LIMITED", "LLP", "CO", "COMPANY", "INC", "CORP", "THE"}
-
-
-def carrier_name_key(name: str | None) -> str:
-    """Comparable form of a carrier name: case, punctuation, M/s and legal suffixes ignored."""
-    words = re.sub(r"[^A-Z0-9]+", " ", (name or "").upper()).split()
-    return " ".join(w for w in words if w not in _LEGAL_WORDS)
 
 
 def match_carrier_exactly(incoming_name: str, known_carriers: list[dict]) -> str | None:

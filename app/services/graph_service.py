@@ -22,9 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.db_models import Carrier, CarrierContract, Shipment, BillOfLading, FreightBill
-from app.services.bill_matching import normalized_carrier_name, same_carrier
+from app.services.duplicates import CarrierIdentity
 from app.tenancy import normalize_tenant_id
-from app.agent.rules import normalize_bill_number
+from app.agent.rules import carrier_name_key, normalize_bill_number
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -225,14 +225,15 @@ class MemoryGraphBackend:
         tenant_id = normalize_tenant_id(tenant_id)
         normalized = normalize_bill_number(bill_number)
         # A memory lookup without a carrier filter searches all matching numbers.
-        any_carrier = not carrier_id and not normalized_carrier_name(carrier_name)
+        any_carrier = not carrier_id and not carrier_name_key(carrier_name)
+        incoming = CarrierIdentity.of(carrier_id, carrier_name)
         duplicates = []
         for data in self._nodes[tenant_id].values():
             if data.get("type") != "freight_bill" or data["id"] == exclude_bill_id:
                 continue
             if data["bill_number_normalized"] != normalized:
                 continue
-            if any_carrier or same_carrier(carrier_id, carrier_name, data.get("carrier_id"), data.get("carrier_name")):
+            if any_carrier or incoming.same_as(CarrierIdentity.of(data.get("carrier_id"), data.get("carrier_name"))):
                 duplicates.append(data["id"])
         return duplicates
 
@@ -578,7 +579,8 @@ class Neo4jGraphBackend:
             )
             return [row["id"] for row in rows]
 
-        normalized_name = normalized_carrier_name(carrier_name)
+        # Must match the Cypher comparison below: toLower(trim(name)).
+        normalized_name = (carrier_name or "").strip().lower()
         if not normalized_name:
             return []
         rows = await self._execute(

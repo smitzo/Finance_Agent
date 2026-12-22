@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.rules import normalize_bill_number
 from app.models.db_models import (
     BillOfLading,
     Carrier,
@@ -26,7 +25,7 @@ from app.models.db_models import (
     FreightBillStatus,
     Shipment,
 )
-from app.services.bill_matching import normalized_bill_number_column, same_carrier
+from app.services.duplicates import CarrierIdentity, find_duplicate_bills
 from app.tenancy import normalize_tenant_id
 
 
@@ -151,17 +150,12 @@ async def load_audit_context(
         ctx.prior_bill_ids = [r.id for r in prior]
         ctx.prior_billed_weight = float(sum(float(r.billed_weight_kg or 0) for r in prior))
 
-    normalized = normalize_bill_number(bill.get("bill_number"))
-    if normalized:
-        dup_query = select(FreightBill.id, FreightBill.carrier_id, FreightBill.carrier_name).where(
-            FreightBill.tenant_id == tenant_id,
-            FreightBill.id != bill_id,
-            FreightBill.status != FreightBillStatus.rejected,
-            normalized_bill_number_column() == normalized,
-        )
-        if this_bill is not None and this_bill.created_at is not None:
-            dup_query = dup_query.where(_earlier_than(this_bill))
-        for row in (await db.execute(dup_query)).all():
-            if same_carrier(carrier_id, bill.get("carrier_name"), row.carrier_id, row.carrier_name):
-                ctx.duplicate_bill_ids.append(row.id)
+    earlier = (_earlier_than(this_bill),) if this_bill is not None and this_bill.created_at is not None else ()
+    record_name = ctx.carrier.get("name") if ctx.carrier else None
+    duplicates = await find_duplicate_bills(
+        db, tenant_id, bill.get("bill_number"),
+        CarrierIdentity.of(carrier_id, bill.get("carrier_name"), record_name),
+        exclude_bill_id=bill_id, include_rejected=False, extra_conditions=earlier,
+    )
+    ctx.duplicate_bill_ids = [row.id for row in duplicates]
     return ctx

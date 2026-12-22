@@ -49,6 +49,7 @@ from app.services.freight_service import (
     get_bill,
     list_review_queue,
     reset_for_reaudit,
+    submitted_carrier_id,
 )
 from app.services.graph_service import deferred_graph_refresh, get_graph_service, refresh_graph
 from app.services.throttle import SlidingWindowLimiter
@@ -599,7 +600,7 @@ async def correct_freight_bill(
     new_number = requested.get("bill_number", fb.bill_number)
     duplicate = await find_duplicate_bill(
         db, tenant_id, new_number,
-        requested.get("carrier_id", fb.carrier_id), requested.get("carrier_name", fb.carrier_name),
+        requested.get("carrier_id", submitted_carrier_id(fb)), requested.get("carrier_name", fb.carrier_name),
         exclude_bill_id=bill_id,
     )
     if duplicate:

@@ -9,12 +9,13 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import exists, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.models.db_models import FreightBill, FreightBillStatus, AuditLog
-from app.agent.rules import normalize_bill_number
-from app.services.bill_matching import normalized_bill_number_column, same_carrier
+from app.services.duplicates import carrier_identity, find_duplicate_bills
 from app.tenancy import normalize_tenant_id
 
 logger = logging.getLogger(__name__)
@@ -99,26 +100,11 @@ async def find_duplicate_bill(
     carrier_name: str | None,
     exclude_bill_id: str | None = None,
 ) -> FreightBill | None:
-    """
-    Duplicate detection on the normalized bill number (case and punctuation
-    ignored): same carrier ID when known, otherwise the same printed carrier name.
-    """
+    """The earliest bill with the same normalized number from the same carrier (see ``duplicates``)."""
     tenant_id = normalize_tenant_id(tenant_id)
-    normalized = normalize_bill_number(bill_number)
-    if not normalized:
-        return None
-    query = select(FreightBill).where(
-        FreightBill.tenant_id == tenant_id,
-        normalized_bill_number_column() == normalized,
-    )
-    if exclude_bill_id:
-        query = query.where(FreightBill.id != exclude_bill_id)
-    candidates = (await db.execute(query.order_by(FreightBill.created_at.asc()))).scalars().all()
-
-    for row in candidates:
-        if same_carrier(carrier_id, carrier_name, row.carrier_id, row.carrier_name):
-            return row
-    return None
+    carrier = await carrier_identity(db, tenant_id, carrier_id, carrier_name)
+    matches = await find_duplicate_bills(db, tenant_id, bill_number, carrier, exclude_bill_id=exclude_bill_id)
+    return matches[0] if matches else None
 
 
 async def find_by_idempotency_key(
@@ -195,6 +181,14 @@ async def persist_result(
         "prior_bill_ids": state.get("prior_bill_ids", []),
         "graph_anomalies": state.get("graph_anomalies", []),
     }
+    matched_carrier_id = state.get("carrier_id") if not fb.carrier_id else None
+    if matched_carrier_id:
+        result_evidence["carrier_match"] = {
+            "carrier_id": matched_carrier_id,
+            "printed_name": fb.carrier_name,
+            "method": next((ev.get("method") for ev in reversed(audit_events)
+                            if ev.get("event") == "carrier_name_matched"), None),
+        }
     fb.evidence = {**existing_evidence, **result_evidence}
 
     if interrupted:
@@ -214,6 +208,50 @@ async def persist_result(
 
     await db.commit()
     logger.info(f"[{bill_id}] Persisted: status={fb.status}, confidence={confidence:.2f}, decision={decision}")
+    if matched_carrier_id:
+        await adopt_matched_carrier(db, tenant_id, bill_id, matched_carrier_id)
+
+
+async def adopt_matched_carrier(db: AsyncSession, tenant_id: str, bill_id: str, carrier_id: str) -> bool:
+    """Store the carrier the audit matched by name, so later duplicate checks,
+    filters and per-carrier totals see it.
+
+    Skipped when another bill from that carrier already holds the same number
+    (this bill is then its duplicate, and the unique key allows only one). A
+    concurrent writer can still win the race; its unique violation is rolled
+    back here and the bill keeps no carrier ID.
+    """
+    holder = aliased(FreightBill)
+    statement = (
+        update(FreightBill)
+        .where(
+            FreightBill.tenant_id == tenant_id,
+            FreightBill.id == bill_id,
+            FreightBill.carrier_id.is_(None),
+            ~exists().where(
+                holder.tenant_id == tenant_id,
+                holder.carrier_id == carrier_id,
+                holder.bill_number == FreightBill.bill_number,
+            ),
+        )
+        .values(carrier_id=carrier_id)
+        .execution_options(synchronize_session=False)
+    )
+    try:
+        adopted = (await db.execute(statement)).rowcount == 1
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        adopted = False
+    if not adopted:
+        logger.info("[%s] Matched carrier %s not stored: another bill from it holds this number", bill_id, carrier_id)
+    return adopted
+
+
+def submitted_carrier_id(fb: FreightBill) -> str | None:
+    """The bill's carrier ID unless the audit set it from the printed name."""
+    match = (fb.evidence or {}).get("carrier_match") or {}
+    return None if fb.carrier_id and fb.carrier_id == match.get("carrier_id") else fb.carrier_id
 
 
 class BillNotFound(LookupError):
@@ -277,7 +315,7 @@ STALE_PENDING_SECONDS = 120
 RESULT_EVIDENCE_KEYS = {
     "findings", "chosen_contract", "ambiguity_note", "shipment", "bols_count",
     "prior_billed_weight", "prior_bill_ids", "graph_anomalies",
-    "scoring_policy", "risk_assessment", "contract_ambiguous",
+    "scoring_policy", "risk_assessment", "contract_ambiguous", "carrier_match",
 }
 
 
@@ -307,6 +345,7 @@ async def reset_for_reaudit(
 
     previous = {"status": fb.status.value if fb.status else None, "decision": fb.decision,
                 "confidence": fb.confidence_score}
+    fb.carrier_id = submitted_carrier_id(fb)  # match the printed name afresh
     fb.status = FreightBillStatus.pending
     fb.decision = None
     fb.confidence_score = None

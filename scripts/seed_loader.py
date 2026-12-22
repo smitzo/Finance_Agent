@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import AsyncSessionLocal
-from app.services.bill_matching import normalized_carrier_name
+from app.agent.rules import carrier_name_key
 from app.tenancy import normalize_tenant_id
 from app.models.db_models import (
     AuditLog,
@@ -80,7 +80,7 @@ async def _find_existing_bill_by_business_key(
         if existing:
             return existing
 
-    normalized_name = normalized_carrier_name(carrier_name)
+    normalized_name = carrier_name_key(carrier_name)
     if normalized_name:
         result = await db.execute(
             select(FreightBill).where(
@@ -89,7 +89,7 @@ async def _find_existing_bill_by_business_key(
             )
         )
         for row in result.scalars().all():
-            if normalized_carrier_name(row.carrier_name) == normalized_name:
+            if carrier_name_key(row.carrier_name) == normalized_name:
                 return row
 
     return None
