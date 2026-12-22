@@ -116,7 +116,7 @@ export function AnalyticsPage() {
       {filters}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label="Billed" value={formatCompactCurrency(metrics.billed_value)} detail={`${metrics.total_bills.toLocaleString("en-IN")} invoices`} />
-        <KpiCard label="Recovered" value={formatCompactCurrency(metrics.recovered_value)} detail={`${formatPercent(recoveryRate, 1)} of billed, via disputes`} tone="dark" />
+        <KpiCard label="Recovered" value={formatCompactCurrency(metrics.recovered_value)} detail={`${formatPercent(recoveryRate, 1)} of billed, via disputes`} tone={(metrics.recovered_value ?? 0) > 0 ? "good" : "default"} />
         <KpiCard label="Auto-approval rate" value={formatPercent(metrics.auto_approval_rate)} detail="Completed audits needing no person" tone="good" />
         <KpiCard
           label="Open exceptions"

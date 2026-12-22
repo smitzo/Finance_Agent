@@ -93,7 +93,7 @@ export function DisputesPage() {
       <section className="grid gap-4 sm:grid-cols-3">
         <KpiCard label="Open disputes" value={open.data?.total ?? "—"} icon={<ShieldAlert className="h-4 w-4" />} tone={open.data?.total ? "warn" : "default"} />
         <KpiCard label="Value under dispute" value={formatCompactCurrency(openValue)} detail={open.data && open.data.total > PAGE_SIZE ? "First page only" : undefined} />
-        <KpiCard label="Recovered to date" value={formatCompactCurrency(metrics.data?.recovered_value)} tone="dark" />
+        <KpiCard label="Recovered to date" value={formatCompactCurrency(metrics.data?.recovered_value)} tone={(metrics.data?.recovered_value ?? 0) > 0 ? "good" : "default"} />
       </section>
       <Card className="overflow-hidden">
         <div className="border-b border-slate-200 p-4 dark:border-white/10">

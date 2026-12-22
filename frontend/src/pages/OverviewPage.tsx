@@ -93,7 +93,7 @@ export function OverviewPage() {
         <KpiCard label="Billed by carriers" value={formatCompactCurrency(metrics.billed_value)} detail={`${metrics.total_bills.toLocaleString("en-IN")} invoices`} icon={<Wallet className="h-4 w-4" />} href={href("invoices")} />
         <KpiCard label="Approved for payment" value={formatCompactCurrency(metrics.approved_value)} detail={`${s.approved ?? 0} invoices · auto-approval ${formatPercent(metrics.auto_approval_rate)}`} icon={<CheckCircle2 className="h-4 w-4" />} tone="good" href={href("approved")} />
         <KpiCard label="Held for review or dispute" value={formatCompactCurrency(metrics.held_value)} detail={`${metrics.review_backlog} in review · ${s.disputed ?? 0} disputed`} icon={<ShieldAlert className="h-4 w-4" />} tone={metrics.held_value ? "warn" : "default"} href={href("exceptions")} />
-        <KpiCard label="Recovered" value={formatCompactCurrency(metrics.recovered_value)} detail="Rejected, withdrawn and credit-noted amounts" icon={<PiggyBank className="h-4 w-4" />} tone="dark" href={href("disputes")} />
+        <KpiCard label="Recovered" value={formatCompactCurrency(metrics.recovered_value)} detail="Rejected, withdrawn and credit-noted amounts" icon={<PiggyBank className="h-4 w-4" />} tone={(metrics.recovered_value ?? 0) > 0 ? "good" : "default"} href={href("disputes")} />
       </section>
 
       <section className="grid gap-6 xl:grid-cols-[1fr_360px]">
