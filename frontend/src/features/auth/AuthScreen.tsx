@@ -1,8 +1,9 @@
-import { ArrowRight, BadgeIndianRupee, BarChart3, Building2, Check, CheckCircle2, ClipboardCheck, FileSearch, FileSpreadsheet, Gauge, Gavel, History, KeyRound, ListChecks, Play, Plus, ShieldCheck, Sparkles, Truck, Users, Zap } from "lucide-react";
+import { ArrowRight, BadgeIndianRupee, BarChart3, Building2, Check, CheckCircle2, ClipboardCheck, FileSearch, FileSpreadsheet, Gauge, Gavel, History, KeyRound, ListChecks, Mail, Play, Plus, ShieldCheck, Sparkles, Truck, Users, Zap } from "lucide-react";
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, focusRing } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Drawer } from "../../components/ui/Overlay";
+import { FeedbackForm } from "../landing/FeedbackForm";
 import { useAuth } from "../../context/AuthContext";
 import { API_BASE, api } from "../../lib/api";
 import type { SsoConfig } from "../../types";
@@ -170,42 +171,60 @@ export function AuthScreen({
         </Band>
 
         <Band id="faq">
-          <SectionIntro eyebrow="Questions" title="What teams ask before they start." />
-          <div className="mx-auto mt-12 max-w-3xl divide-y divide-white/[0.08] border-y border-white/[0.08]">
+          <SectionIntro eyebrow="Questions" title="What teams ask before they start." text="The short answers. For anything else, write to us below." />
+          <div className="mx-auto mt-14 grid max-w-6xl items-start gap-4 md:grid-cols-2">
             {faqs.map(([question, answer]) => (
-              <details key={question} className="group py-5">
-                <summary className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded font-medium text-white/90 hover:text-white ${focusRing}`}>
+              <details key={question} className="group rounded-2xl border border-white/[0.08] bg-white/[0.03] transition open:border-white/[0.14]">
+                <summary className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded-2xl p-6 font-medium text-white/90 hover:text-white ${focusRing}`}>
                   {question}
                   <Plus className="h-4 w-4 shrink-0 text-white/45 transition group-open:rotate-45 motion-reduce:transition-none" />
                 </summary>
-                <p className="mt-3 max-w-2xl text-sm leading-6 text-white/60">{answer}</p>
+                <p className="-mt-2 px-6 pb-6 text-sm leading-6 text-white/60">{answer}</p>
               </details>
             ))}
           </div>
         </Band>
 
+        <Band id="contact" tone="raised">
+          <SectionIntro eyebrow="Contact" title="Questions, ideas or a bug? Tell us." text="Email us directly, or draft a note here and send it from your email app." />
+          <div className="mx-auto mt-14 grid max-w-6xl gap-4 lg:grid-cols-[1fr_1.6fr]">
+            <div className="flex flex-col justify-between gap-8 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6 sm:p-7">
+              <div>
+                <span className="grid h-10 w-10 place-items-center rounded-xl bg-accent/10 text-accent"><Mail className="h-5 w-5" /></span>
+                <h3 className="mt-5 text-base font-semibold">Contact us</h3>
+                <p className="mt-2 text-sm leading-6 text-white/60">For a walkthrough, a pilot with your own carriers, or anything the FAQ does not answer.</p>
+              </div>
+              <a href={`mailto:${CONTACT_EMAIL}`} className={`inline-flex items-center gap-2 break-all rounded text-base font-semibold text-accent hover:underline ${focusRing}`}>
+                {CONTACT_EMAIL} <ArrowRight className="h-4 w-4 shrink-0" />
+              </a>
+            </div>
+            <FeedbackForm to={CONTACT_EMAIL} />
+          </div>
+        </Band>
+
         <section className="relative overflow-hidden border-t border-white/[0.06] px-5 py-24 text-center lg:px-8 lg:py-32">
           <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(45%_70%_at_50%_100%,rgba(52,211,153,0.14),transparent_70%)]" />
-          <h2 className="relative mx-auto max-w-2xl text-3xl font-semibold tracking-[-0.035em] md:text-5xl md:leading-[1.08]">Start auditing this month's invoices.</h2>
-          <p className="relative mx-auto mt-5 max-w-xl text-lg leading-8 text-white/60">Create a workspace, add your carriers and contracts, and import your first batch. You can invite your team when you are ready.</p>
-          <div className="relative mt-9 flex flex-wrap justify-center gap-3">
+          <h2 className="relative mx-auto max-w-3xl text-3xl font-semibold tracking-[-0.035em] md:text-5xl md:leading-[1.08]">Start auditing this month's invoices.</h2>
+          <p className="relative mx-auto mt-5 max-w-2xl text-lg leading-8 text-white/60">Create a workspace, add your carriers and contracts, and import your first batch. You can invite your team when you are ready.</p>
+          <div className="relative mt-10 flex flex-wrap justify-center gap-3">
             <Button variant="accent" size="lg" onClick={() => setMode("signup")} icon={<ArrowRight className="h-4 w-4" />}>Create your workspace</Button>
             <button onClick={() => setMode("signin")} className={`inline-flex h-12 items-center rounded-xl border border-white/15 px-6 text-sm font-semibold text-white/90 hover:bg-white/[0.07] ${focusRing}`}>Sign in</button>
           </div>
         </section>
       </main>
 
-      <footer className="border-t border-white/[0.06] px-5 py-10 text-sm text-white/45 lg:px-8">
-        <div className="mx-auto flex max-w-6xl flex-col items-center gap-5 text-center md:flex-row md:justify-center md:gap-8">
+      <footer className="border-t border-white/[0.06] px-5 py-12 text-sm text-white/45 lg:px-8">
+        <div className="mx-auto grid max-w-6xl gap-8 md:grid-cols-[1fr_auto_1fr] md:items-center">
           <span className="flex items-center gap-2.5">
             <span className="grid h-7 w-7 place-items-center rounded-lg bg-accent text-accent-ink"><Truck className="h-3.5 w-3.5" /></span>
             <strong className="font-semibold text-white/85">FreightFlow</strong>
           </span>
-          <nav className="flex flex-wrap justify-center gap-6" aria-label="Footer">
+          <nav className="flex flex-wrap gap-x-6 gap-y-2" aria-label="Footer">
             {navLinks.map(([target, label]) => <a key={target} href={`#${target}`} className={`rounded hover:text-white ${focusRing}`}>{label}</a>)}
           </nav>
-          <span>© {new Date().getFullYear()} FreightFlow · Freight invoice audit for Indian shippers</span>
+          <a href={`mailto:${CONTACT_EMAIL}`} className={`rounded hover:text-white md:justify-self-end ${focusRing}`}>{CONTACT_EMAIL}</a>
         </div>
+        <p className="mx-auto mt-8 max-w-6xl border-t border-white/[0.06] pt-6 text-xs text-white/35">© {new Date().getFullYear()} FreightFlow · Freight invoice audit for Indian shippers</p>
       </footer>
 
       <Drawer open={mode === "signin"} onClose={close} width="md" eyebrow="Welcome back" title="Sign in to FreightFlow" description="Use your work email. We open the workspace your account belongs to.">
@@ -237,7 +256,9 @@ function Band({ id, tone, children }: { id: string; tone?: "raised"; children: R
   );
 }
 
-const navLinks: Array<[string, string]> = [["product", "Product"], ["how-it-works", "How it works"], ["security", "Security"], ["faq", "FAQ"]];
+const CONTACT_EMAIL = "joshismit2812@gmail.com";
+
+const navLinks: Array<[string, string]> = [["product", "Product"], ["how-it-works", "How it works"], ["security", "Security"], ["faq", "FAQ"], ["contact", "Contact"]];
 
 const heroPoints = ["Contract, shipment and BOL matching", "Reviewer approval for every exception", "Full audit trail"];
 
@@ -278,6 +299,9 @@ const faqs: Array<[string, string]> = [
   ["Who can approve a held invoice?", "The reviewers you choose. You decide what each person can do when you invite them, and every decision is recorded with the reviewer's name and note."],
   ["What happens to an overcharge?", "The invoice is held or disputed with the exact finding, for example GST at 18% on a 12% contract. When the carrier issues a credit note or withdraws the invoice, you record it and the recovered amount shows in Analytics."],
   ["Can our auditors see the evidence?", "Yes. Invite them with read-only access: every invoice shows the contract row, shipment, delivery records and the full decision history."],
+  ["Can we try it before adding our data?", SHOW_DEMO_LOGIN
+    ? "Yes. Run the sample audit above, or sign in with demo / demo to explore a shared workspace of sample carriers and invoices. It is reset to fresh data every few hours."
+    : "Yes. The sample audit above runs the same checks on seven invoices from four carriers. When you create a workspace, start with one carrier and a week of its invoices."],
 ];
 
 /** True once `busy` has lasted `ms`: a sleeping free-plan backend needs about a minute to start. */
