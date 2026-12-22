@@ -8,7 +8,7 @@ Deliver a production-shaped freight-bill audit platform with a polished operator
 
 ## Current workstream
 
-This file is the compact context cache for the current productization pass. Update it when an architectural decision, completed milestone, validation result, or blocker changes. Detailed user-facing setup belongs in `readme.md`; focused product and engineering explanations belong under `docs/`; `understanding.md` is only a compatibility index.
+This file is the compact context cache for the current productization pass. Update it when an architectural decision, completed milestone, validation result, or blocker changes. Detailed user-facing setup belongs in `readme.md`; focused product and engineering explanations belong under `docs/`; `docs/understanding.md` is only a compatibility index.
 
 ## Confirmed requirements
 

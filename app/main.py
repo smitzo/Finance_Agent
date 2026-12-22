@@ -23,6 +23,7 @@ from app.db.session import AsyncSessionLocal, database_url, engine
 from app.observability import configure_logging, correlation_middleware
 from app.services.throttle import RateLimitMiddleware
 from app.services.graph_service import get_graph_service
+from app.worker.recovery import QueueRecovery
 
 settings = get_settings()
 
@@ -102,9 +103,17 @@ async def startup() -> None:
         except Exception as exc:  # housekeeping must not block startup
             logger.warning("Startup: could not purge expired sessions: %s", exc)
 
+    if QueueRecovery.wanted():
+        app.state.queue_recovery = QueueRecovery()
+        app.state.queue_recovery.start()
+        logger.info("Startup: queue recovery sweeps every %ss", settings.queue_recovery_interval_seconds)
+
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
+    recovery = getattr(app.state, "queue_recovery", None)
+    if recovery is not None:
+        await recovery.stop()
     graph_service = get_graph_service()
     close = getattr(graph_service.backend, "close", None)
     if close:

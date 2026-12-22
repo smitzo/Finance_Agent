@@ -70,6 +70,13 @@ def enqueue_bill(bill_id: str, tenant_id: str, correlation_id: str) -> str:
     return result.id
 
 
+def republish_bill(bill_id: str, tenant_id: str, correlation_id: str, task_id: str) -> str:
+    """Publish an audit again under its original task id, so the worker's claim
+    treats it as a redelivery of the run that already holds the bill."""
+    result = process_bill_task.apply_async(args=(bill_id, tenant_id, correlation_id), task_id=task_id)
+    return result.id
+
+
 def enqueue_review_resume(
     bill_id: str,
     tenant_id: str,

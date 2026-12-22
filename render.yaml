@@ -73,6 +73,9 @@ services:
     name: freightflow-queue
     plan: free
     region: singapore
+    # FreightFlow uses database 0 (the bare connection string). Another
+    # service may share this instance on other database numbers (/2, /3).
+    # Memory-only: the API's queue recovery republishes lost work.
     # A queue must never drop jobs to free memory.
     maxmemoryPolicy: noeviction
     # Reachable only from services in this Render workspace.

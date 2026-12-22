@@ -37,6 +37,16 @@ class Settings(BaseSettings):
     celery_result_backend: str = "redis://localhost:6379/1"
     celery_task_always_eager: bool = False
     checkpoint_pool_size: int = 5
+    # Queue recovery: the API re-publishes work from PostgreSQL when queue
+    # messages are lost (a memory-only broker restarts, or a publish fails).
+    # Pending bills untouched for the pending window get a new message;
+    # processing bills (audit or reviewer resume) untouched for the stall
+    # window get theirs again. Claims are atomic, so duplicates are skipped.
+    queue_recovery_enabled: bool = True
+    queue_recovery_interval_seconds: int = 60
+    queue_recovery_pending_seconds: int = 300
+    queue_recovery_stall_seconds: int = 900
+    queue_recovery_batch: int = 100
 
     # Multi-tenancy
     default_tenant_id: str = "default"
