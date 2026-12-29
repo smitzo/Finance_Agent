@@ -275,7 +275,7 @@ function RateRowView({ row }: { row: RateRow }) {
         [row.unit === "FTL" ? "Rate per truck" : "Rate per kg", row.unit === "FTL" ? formatCurrency(row.rate_per_unit) : formatCurrency(row.rate_per_kg, true)],
         ["Minimum charge", formatCurrency(row.min_charge)],
         ["Fuel surcharge", `${row.fuel_surcharge_percent}%${row.revised_on ? ` → ${row.revised_fuel_surcharge_percent}% from ${formatDate(row.revised_on)}` : ""}`],
-        ["GST", row.gst_percent != null ? `${row.gst_percent}%` : "Any valid slab"],
+        ["GST", row.gst_percent != null ? `${row.gst_percent}%` : "Any valid rate"],
       ]}
     />
   );

@@ -162,7 +162,10 @@ export function BillForm({ value, onChange, errors = {}, lockIdentity = false }:
     }
     return rateRow.fuel_surcharge_percent;
   })();
-  const gstPercent = rateRow?.gst_percent ?? (value.lane.toUpperCase().endsWith("AIR") ? 18 : 12);
+  // 12% road-freight GST ended on 22 September 2025; it only fits bills dated before that.
+  const twelveEnded = !value.bill_date || value.bill_date >= "2025-09-22";
+  const contractGst = rateRow?.gst_percent === 12 && twelveEnded ? null : rateRow?.gst_percent;
+  const gstPercent = contractGst ?? (twelveEnded || value.lane.toUpperCase().endsWith("AIR") ? 18 : 12);
 
   function calculate() {
     const weight = value.billed_weight_kg ?? 0;

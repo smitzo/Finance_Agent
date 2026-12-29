@@ -11,7 +11,8 @@ Policy (see docs/architecture-decisions.md):
   warnings because they do not leak money but usually signal a wrong rate.
 * Totals must add up to the rupee.
 * GST follows the contract's ``gst_percent`` when present, otherwise one of the
-  valid GTA/courier slabs.
+  GTA/courier rates in force on the bill date. A contract rate that has ended
+  is not enforced.
 * Weight is compared with the BOL weight not yet claimed by earlier bills.
 """
 
@@ -29,7 +30,9 @@ settings = get_settings()
 # Kept for backward compatibility with callers that imported the constant.
 TOLERANCE = 0.02
 
-VALID_GST_SLABS_PERCENT = (0.0, 5.0, 12.0, 18.0)
+VALID_GST_RATES_PERCENT = (5.0, 18.0)
+# Rates no longer in force, with the first day they stopped applying.
+ENDED_GST_RATES_PERCENT = {12.0: date(2025, 9, 22)}
 ACCEPTED_DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y")
 
 
@@ -371,8 +374,14 @@ def check_base_charge(bill: dict, rate_row: dict) -> Finding:
     )
 
 
+def _gst_rate_ended_on(rate: float | None, bill_date: date | None) -> date | None:
+    """The day a GST rate ended, if it no longer applied on the bill date (today's rates when undated)."""
+    ended = ENDED_GST_RATES_PERCENT.get(rate) if rate is not None else None
+    return ended if ended and (bill_date is None or bill_date >= ended) else None
+
+
 def check_gst(bill: dict, rate_row: dict | None) -> Finding:
-    """Validate GST against the contracted rate or the valid GTA/courier slabs."""
+    """Validate GST against the contracted rate or the GTA/courier rates in force on the bill date."""
     taxable = (_num(bill.get("base_charge")) or 0.0) + (_num(bill.get("fuel_surcharge")) or 0.0)
     gst = _num(bill.get("gst_amount")) or 0.0
     if gst == 0:
@@ -386,7 +395,9 @@ def check_gst(bill: dict, rate_row: dict | None) -> Finding:
 
     contracted = _num((rate_row or {}).get("gst_percent"))
     effective_pct = gst / taxable * 100
-    if contracted is not None:
+    bill_date = parse_bill_date(bill.get("bill_date"))
+    contract_rate_ended = _gst_rate_ended_on(contracted, bill_date)
+    if contracted is not None and not contract_rate_ended:
         expected = _money(taxable * contracted / 100)
         diff = _rupee_diff(gst, expected)
         if abs(diff) <= settings.charge_abs_tolerance:
@@ -399,13 +410,29 @@ def check_gst(bill: dict, rate_row: dict | None) -> Finding:
                     "effective_pct": round(effective_pct, 2), "overcharge": _money(max(diff, 0))},
         )
 
-    for slab in VALID_GST_SLABS_PERCENT[1:]:
-        if abs(_rupee_diff(gst, taxable * slab / 100)) <= settings.charge_abs_tolerance:
-            return Finding(code="GST_MATCH", severity="ok", message=f"GST ₹{gst} matches the {slab:g}% slab")
+    def charged_at(rate: float) -> bool:
+        return abs(_rupee_diff(gst, taxable * rate / 100)) <= settings.charge_abs_tolerance
+
+    in_force = [*VALID_GST_RATES_PERCENT,
+                *(rate for rate in ENDED_GST_RATES_PERCENT if not _gst_rate_ended_on(rate, bill_date))]
+    charged = next((rate for rate in in_force if charged_at(rate)), None)
+    if charged is not None and contract_rate_ended:
+        return Finding(
+            code="GST_CONTRACT_RATE_ENDED",
+            severity="warn",
+            message=(f"GST ₹{gst} is charged at {charged:g}%, a valid rate, but the contract still says {contracted:g}%, "
+                     f"which ended on {contract_rate_ended:%d %b %Y}. Update the contract's GST rate"),
+            detail={"billed_gst": gst, "contracted_pct": contracted, "effective_pct": round(effective_pct, 2)},
+        )
+    if charged is not None:
+        return Finding(code="GST_MATCH", severity="ok", message=f"GST ₹{gst} matches the {charged:g}% rate")
+    ended_rate = next((rate for rate in ENDED_GST_RATES_PERCENT if charged_at(rate)), None)
+    reason = (f"{ended_rate:g}% GST ended on {ENDED_GST_RATES_PERCENT[ended_rate]:%d %b %Y}"
+              if ended_rate is not None else "not a valid GST rate")
     return Finding(
         code="GST_MISMATCH",
         severity="error",
-        message=f"GST ₹{gst} is {effective_pct:.2f}% of taxable value; not a valid GST slab",
+        message=f"GST ₹{gst} is {effective_pct:.2f}% of taxable value; {reason}",
         detail={"billed_gst": gst, "taxable_value": _money(taxable), "effective_pct": round(effective_pct, 2)},
     )
 

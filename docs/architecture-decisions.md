@@ -124,7 +124,7 @@ Ingestion order makes outcomes reproducible without an advisory lock: the first 
 
 ## Every overcharge is held
 
-Money is compared in rupees with an absolute tolerance (₹1 by default, accepting the exact or rupee-rounded expected value), not a relative percentage. A relative 2% tolerance silently paid rate creep and padded totals on large invoices. Overcharges are errors; undercharges are warnings, since the shipper is not harmed. GST is checked against the contracted rate or the valid slabs.
+Money is compared in rupees with an absolute tolerance (₹1 by default, accepting the exact or rupee-rounded expected value), not a relative percentage. A relative 2% tolerance silently paid rate creep and padded totals on large invoices. Overcharges are errors; undercharges are warnings, since the shipper is not harmed. GST is checked against the contracted rate, or the rates in force on the bill date. 12% ended on 22 September 2025: later bills charging it are errors, and a contract row still saying 12% gives a warning to update it instead of turning a valid 5% or 18% bill into an overcharge.
 
 ## Idempotent workers and locked reviews
 

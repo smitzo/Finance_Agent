@@ -86,18 +86,39 @@ def test_rate_undercharge_is_not_an_error():
 # GST
 
 def test_gst_follows_contract_rate_when_present():
-    row = {**RATE_ROW, "gst_percent": 12}
+    row = {**RATE_ROW, "gst_percent": 5}
     bill = {"base_charge": 10000, "fuel_surcharge": 800, "gst_amount": 1944}  # 18%
     finding = check_gst(bill, row)
     assert (finding.code, finding.severity) == ("GST_MISMATCH", "error")
-    assert check_gst({**bill, "gst_amount": 1296}, row).severity == "ok"
+    assert check_gst({**bill, "gst_amount": 540}, row).severity == "ok"
 
 
 def test_gst_rounded_to_the_rupee_plus_one_is_tolerated():
-    row = {**RATE_ROW, "gst_percent": 12}
-    bill = {"base_charge": 10003, "fuel_surcharge": 800, "gst_amount": 1297}  # 1296.36 rounds to 1296; +1 rupee
+    row = {**RATE_ROW, "gst_percent": 18}
+    bill = {"base_charge": 10003, "fuel_surcharge": 800, "gst_amount": 1946}  # 1944.54 rounds to 1945; +1 rupee
     assert check_gst(bill, row).severity == "ok"
-    assert check_gst({**bill, "gst_amount": 1300}, row).severity == "error"
+    assert check_gst({**bill, "gst_amount": 1949}, row).severity == "error"
+
+
+@pytest.mark.parametrize("contracted", [None, 12])
+def test_twelve_percent_gst_is_valid_only_before_it_ended(contracted):
+    row = {**RATE_ROW, "gst_percent": contracted}
+    bill = {"base_charge": 10000, "fuel_surcharge": 800, "gst_amount": 1296}
+    assert check_gst({**bill, "bill_date": "2025-09-21"}, row).code == "GST_MATCH"
+    for bill_date in ("2025-09-22", "2026-12-29", None):
+        finding = check_gst({**bill, "bill_date": bill_date}, row)
+        assert (finding.code, finding.severity) == ("GST_MISMATCH", "error")
+        assert "12% GST ended on 22 Sep 2025" in finding.message
+
+
+def test_outdated_contract_gst_does_not_make_a_valid_bill_an_overcharge():
+    row = {**RATE_ROW, "gst_percent": 12}
+    bill = {"base_charge": 10000, "fuel_surcharge": 800, "gst_amount": 1944}  # 18%
+    finding = check_gst({**bill, "bill_date": "2025-09-22"}, row)
+    assert (finding.code, finding.severity) == ("GST_CONTRACT_RATE_ENDED", "warn")
+    assert "overcharge" not in finding.detail
+    before = check_gst({**bill, "bill_date": "2025-09-21"}, row)
+    assert (before.code, before.detail["overcharge"]) == ("GST_MISMATCH", 648)
 
 
 def test_gst_must_be_a_valid_slab_without_contract_rate():

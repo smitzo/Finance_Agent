@@ -323,7 +323,7 @@ const faqs: Array<[string, string]> = [
   ["Does AI decide what we pay?", "No. Every amount is checked by deterministic rules against your contract and delivery records. AI is used only to match a misspelt carrier name or to choose between two contracts that cover the same lane, and only from the options your data allows."],
   ["What do we need to get started?", "Your carriers, their contracts with rate cards, and the shipments and bills of lading the invoices refer to. You can add them in the app; invoices can be entered by hand or imported as CSV or JSON."],
   ["Who can approve a held invoice?", "The reviewers you choose. You decide what each person can do when you invite them, and every decision is recorded with the reviewer's name and note."],
-  ["What happens to an overcharge?", "The invoice is held or disputed with the exact finding, for example GST at 18% on a 12% contract. When the carrier issues a credit note or withdraws the invoice, you record it and the recovered amount shows in Analytics."],
+  ["What happens to an overcharge?", "The invoice is held or disputed with the exact finding, for example GST at 18% on a 5% contract. When the carrier issues a credit note or withdraws the invoice, you record it and the recovered amount shows in Analytics."],
   ["Can our auditors see the evidence?", "Yes. Invite them with read-only access: every invoice shows the contract row, shipment, delivery records and the full decision history."],
   ["Can we try it before adding our data?", SHOW_DEMO_LOGIN
     ? "Yes. Run the sample audit above, or sign in with demo / demo to explore a shared workspace of sample carriers and invoices. It is reset to fresh data every few hours."
@@ -532,7 +532,7 @@ function ProductPreview() {
             <div className="rounded-xl bg-forest-850 p-4 text-white"><p className="text-[9px] uppercase tracking-wide text-white/45">Auto-approved</p><p className="mt-3 text-3xl font-semibold text-accent">91%</p><p className="text-[10px] text-white/50">of clean invoices</p></div>
           </div>
           <div className="mt-3 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 p-3">
-            <div className="flex items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-100 text-amber-700"><FileSearch className="h-4 w-4" /></span><div><p className="text-xs font-semibold">GST charged at 18% on a 12% contract</p><p className="text-[9px] text-slate-500">KRW/25-26/00412 · ₹2,184 over</p></div></div>
+            <div className="flex items-center gap-3"><span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-100 text-amber-700"><FileSearch className="h-4 w-4" /></span><div><p className="text-xs font-semibold">GST charged at 18% on a 5% contract</p><p className="text-[9px] text-slate-500">KRW/25-26/00412 · ₹2,184 over</p></div></div>
             <span className="rounded-lg bg-white px-3 py-1.5 text-[9px] font-semibold shadow-sm">Review</span>
           </div>
         </div>

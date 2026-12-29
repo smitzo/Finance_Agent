@@ -38,7 +38,7 @@ Invoices are marked audited one at a time (all at once when the visitor prefers 
 | Two contracts on one lane | AI picks the contract matching the booked service; amounts checked by rules | Approved |
 | Weight overbilled | 1,150 kg billed, 890 kg on proof of delivery | Disputed |
 | Rate above contract | ₹14.20/kg billed, ₹12.80/kg contracted | Held for review |
-| GST mismatch | 18% charged on a 12% contract | Held for review |
+| GST mismatch | 18% charged on a 5% contract | Held for review |
 | Total doesn't add up | Total exceeds base + fuel surcharge + GST | Held for review |
 | Duplicate | Bill number already paid | Rejected |
 

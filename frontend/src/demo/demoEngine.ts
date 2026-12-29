@@ -69,21 +69,21 @@ function invoice(
   return { ...fields, base, fuel, gst, total: round2(base + fuel + gst), ...overrides };
 }
 
-const atlasRoad: DemoContract = { name: "Atlas Freight · Road 2026", ratePerKg: 15, fuelPercent: 8, gstPercent: 12 };
-const atlasNorth: DemoContract = { name: "Atlas Freight · North India 2026", ratePerKg: 11, fuelPercent: 8, gstPercent: 12 };
-const meridianStandard: DemoContract = { name: "Meridian Transport · Standard", ratePerKg: 11.2, fuelPercent: 8, gstPercent: 12 };
-const meridianExpress: DemoContract = { name: "Meridian Transport · Express", ratePerKg: 13.5, fuelPercent: 8, gstPercent: 12 };
-const northline: DemoContract = { name: "Northline Logistics · South 2026", ratePerKg: 12, fuelPercent: 8, gstPercent: 12 };
-const skyline: DemoContract = { name: "Skyline Cargo · Road 2026", ratePerKg: 12.8, fuelPercent: 8, gstPercent: 12 };
+const atlasRoad: DemoContract = { name: "Atlas Freight · Road 2026", ratePerKg: 15, fuelPercent: 8, gstPercent: 18 };
+const atlasNorth: DemoContract = { name: "Atlas Freight · North India 2026", ratePerKg: 11, fuelPercent: 8, gstPercent: 5 };
+const meridianStandard: DemoContract = { name: "Meridian Transport · Standard", ratePerKg: 11.2, fuelPercent: 8, gstPercent: 18 };
+const meridianExpress: DemoContract = { name: "Meridian Transport · Express", ratePerKg: 13.5, fuelPercent: 8, gstPercent: 18 };
+const northline: DemoContract = { name: "Northline Logistics · South 2026", ratePerKg: 12, fuelPercent: 8, gstPercent: 18 };
+const skyline: DemoContract = { name: "Skyline Cargo · Road 2026", ratePerKg: 12.8, fuelPercent: 8, gstPercent: 18 };
 
 export const demoInvoices: DemoInvoice[] = [
-  invoice({ number: "ATF/26-27/0418", carrier: "Atlas Freight", lane: "Delhi → Bengaluru", billedKg: 850, ratePerKg: 15, deliveredKg: 850, contracts: [atlasRoad] }, 8, 12),
-  invoice({ number: "MRT/26-27/1092", carrier: "Meridian Transport", lane: "Mumbai → Pune", billedKg: 1200, ratePerKg: 13.5, deliveredKg: 1200, contracts: [meridianStandard, meridianExpress], bookedService: "Express" }, 8, 12),
-  invoice({ number: "NLL/26-27/0377", carrier: "Northline Logistics", lane: "Bengaluru → Hyderabad", billedKg: 1150, ratePerKg: 12, deliveredKg: 890, contracts: [northline] }, 8, 12),
-  invoice({ number: "SKC/26-27/0561", carrier: "Skyline Cargo", lane: "Chennai → Bengaluru", billedKg: 900, ratePerKg: 14.2, deliveredKg: 900, contracts: [skyline] }, 8, 12),
+  invoice({ number: "ATF/26-27/0418", carrier: "Atlas Freight", lane: "Delhi → Bengaluru", billedKg: 850, ratePerKg: 15, deliveredKg: 850, contracts: [atlasRoad] }, 8, 18),
+  invoice({ number: "MRT/26-27/1092", carrier: "Meridian Transport", lane: "Mumbai → Pune", billedKg: 1200, ratePerKg: 13.5, deliveredKg: 1200, contracts: [meridianStandard, meridianExpress], bookedService: "Express" }, 8, 18),
+  invoice({ number: "NLL/26-27/0377", carrier: "Northline Logistics", lane: "Bengaluru → Hyderabad", billedKg: 1150, ratePerKg: 12, deliveredKg: 890, contracts: [northline] }, 8, 18),
+  invoice({ number: "SKC/26-27/0561", carrier: "Skyline Cargo", lane: "Chennai → Bengaluru", billedKg: 900, ratePerKg: 14.2, deliveredKg: 900, contracts: [skyline] }, 8, 18),
   invoice({ number: "ATF/26-27/0433", carrier: "Atlas Freight", lane: "Delhi → Jaipur", billedKg: 1400, ratePerKg: 11, deliveredKg: 1400, contracts: [atlasNorth] }, 8, 18),
-  invoice({ number: "MRT/26-27/1107", carrier: "Meridian Transport", lane: "Mumbai → Ahmedabad", billedKg: 1000, ratePerKg: 11.2, deliveredKg: 1000, contracts: [meridianStandard] }, 8, 12, { total: 14547.52 }),
-  invoice({ number: "NLL/26-27/0311", carrier: "Northline Logistics", lane: "Bengaluru → Hyderabad", billedKg: 600, ratePerKg: 12, deliveredKg: 600, contracts: [northline], alreadyPaid: { number: "NLL/26-27/0311", date: "14 Aug" } }, 8, 12),
+  invoice({ number: "MRT/26-27/1107", carrier: "Meridian Transport", lane: "Mumbai → Ahmedabad", billedKg: 1000, ratePerKg: 11.2, deliveredKg: 1000, contracts: [meridianStandard] }, 8, 18, { total: 15273.28 }),
+  invoice({ number: "NLL/26-27/0311", carrier: "Northline Logistics", lane: "Bengaluru → Hyderabad", billedKg: 600, ratePerKg: 12, deliveredKg: 600, contracts: [northline], alreadyPaid: { number: "NLL/26-27/0311", date: "14 Aug" } }, 8, 18),
 ];
 
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });

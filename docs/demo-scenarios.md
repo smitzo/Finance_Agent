@@ -35,7 +35,7 @@ Synthetic IDs use `DEMO-` and `CAR-DEMO` prefixes. Contact addresses use reserve
 | Base-charge mismatch | 1 | Base differs from contracted calculation | Base-charge error |
 | Rate warning | 1 | Rate is 3.5% above contract | Held for review; overcharges beyond 0.25% are errors |
 | Underbilled weight | 1 | Billed weight is below BOL total | Warning, not overbilling dispute |
-| GST mismatch | 1 | GST charged at 18% on a contract row that sets 12% | GST error with the overcharge quantified; held for review |
+| GST mismatch | 1 | GST charged at 18% on a contract row that sets 5% | GST error with the overcharge quantified; held for review |
 | Revised fuel surcharge | 1 | Revision is effective before bill date | Revised percentage accepted |
 | Minimum charge applied | 1 | Weight x rate is below contractual minimum | Minimum charge accepted |
 | Multiple BOLs | 1 | Two BOL weights support one bill | Aggregate weight accepted |

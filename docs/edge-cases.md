@@ -18,7 +18,8 @@
 | Multiple active contracts | Filter by date/minimum weight, then model or lowest-rate fallback; penalty only if still ambiguous | `resolve_ambiguity` |
 | Billed rate above contract | Error (any overcharge beyond `RATE_OVERCHARGE_TOLERANCE_PCT`, 0.25% by default) | `check_rate` |
 | Billed rate below contract | Warning | `check_rate` |
-| GST not at the contracted or a valid slab rate | Error when overcharged; reverse charge and unverifiable cases are noted | `check_gst` |
+| GST not at the contracted rate or a rate in force on the bill date | Error when overcharged; reverse charge and unverifiable cases are noted | `check_gst` |
+| Contract GST rate has ended (12% from 22 Sep 2025) | Not enforced; a valid 5% or 18% bill gives a warning to update the contract | `check_gst` |
 | Full-truckload contract | Base charge = rate per truck × trucks needed | `expected_base_charge` |
 | Minimum charge | Expected base is max(weight x rate, minimum) | `check_base_charge` |
 | Revised surcharge | Select revised percentage on/after revision date | `check_fuel_surcharge` |
@@ -56,7 +57,7 @@ These are current limitations, not implemented safeguards:
 
 - Bill dates are normalized to ISO at intake and master-data dates are validated by the API, but rows loaded directly into the database are trusted.
 - Currency is implicit; cross-currency invoices and exchange-rate evidence are not modelled.
-- GST is checked against the contracted rate or the valid slabs, not derived from place of supply, HSN/SAC or IGST/CGST split.
+- GST is checked against the contracted rate or the rates in force on the bill date, not derived from place of supply, HSN/SAC or IGST/CGST split.
 - Negative values are blocked on API intake, but seed/database paths rely on trusted data.
 - Tolerances are global settings, not carrier-, lane- or rule-specific.
 - MFA depends on the configured identity provider; password-only workspaces have none, and workspace admins keep password sign-in even when SSO is required.

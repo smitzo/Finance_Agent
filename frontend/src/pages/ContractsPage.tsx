@@ -331,10 +331,10 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
                   <Input label="Fuel revised on" type="date" value={row.revised_on ?? ""} onChange={(event) => setRow(index, { revised_on: event.target.value || null })} className="dark:[color-scheme:dark]" />
                   {row.revised_on ? <NumberInput label="Revised fuel %" required min="0" max="100" step="0.1" value={row.revised_fuel_surcharge_percent} onValueChange={(value) => setRow(index, { revised_fuel_surcharge_percent: value })} /> : null}
                   <Select label="GST" value={row.gst_percent == null ? "" : String(row.gst_percent)} onChange={(event) => setRow(index, { gst_percent: event.target.value === "" ? null : Number(event.target.value) })}>
-                    <option value="">Any valid slab</option>
+                    <option value="">Any valid rate</option>
                     <option value="0">0% (exempt)</option>
                     <option value="5">5%</option>
-                    <option value="12">12%</option>
+                    <option value="12">12% (ended 22 Sep 2025)</option>
                     <option value="18">18%</option>
                   </Select>
                   <Input label="Description" value={row.description ?? ""} onChange={(event) => setRow(index, { description: event.target.value })} wrapperClassName="sm:col-span-2" />

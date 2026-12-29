@@ -75,7 +75,7 @@ DEMO_SCENARIO_EXPECTATIONS = {
     "base_charge_mismatch": "Surface a base charge that does not equal the contracted calculation.",
     "rate_warning": "Hold a 3.5% rate overcharge for review instead of letting a tolerance absorb it.",
     "underbilled_weight": "Warn when billed weight is below BOL evidence rather than treating it as overbilling.",
-    "gst_mismatch": "Hold GST charged at 18% against a contract that sets 12%, with the GST overcharge quantified.",
+    "gst_mismatch": "Hold GST charged at 18% against a contract that sets 5%, with the GST overcharge quantified.",
     "revised_fuel_surcharge": "Apply the revised surcharge percentage effective on the bill date.",
     "minimum_charge_applied": "Accept the contractual minimum charge when weight multiplied by rate is lower.",
     "multiple_bols": "Aggregate multiple BOL records before comparing delivered and billed weight.",
@@ -485,8 +485,8 @@ def build_demo_dataset(tenant_id: str | None = None) -> dict[str, list[dict]]:
         if anomaly_kind == "minimum_weight_not_met":
             rate_row["min_weight_kg"] = 1000
         if anomaly_kind == "gst_mismatch":
-            # The bill charges the default 18%; this contract sets 12%.
-            rate_row["gst_percent"] = 12
+            # The bill charges the default 18%; this contract sets 5%.
+            rate_row["gst_percent"] = 5
         if anomaly_kind == "revised_fuel_surcharge":
             rate_row.update({
                 "revised_on": "2025-07-01",
