@@ -129,7 +129,8 @@ async def load_audit_context(
             Shipment.tenant_id == tenant_id, Shipment.id == shipment_ref,
         ))).scalars().first()
         if shipment:
-            ctx.shipment = shipment_dict(shipment)
+            booked_with = await get_carrier(db, tenant_id, shipment.carrier_id)
+            ctx.shipment = {**shipment_dict(shipment), "carrier_name": (booked_with or {}).get("name")}
             bols = (await db.execute(select(BillOfLading).where(
                 BillOfLading.tenant_id == tenant_id, BillOfLading.shipment_id == shipment_ref,
             ).order_by(BillOfLading.delivery_date.asc(), BillOfLading.id.asc()))).scalars().all()

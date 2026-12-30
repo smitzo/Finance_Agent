@@ -218,6 +218,10 @@ async def validate(state: AgentState) -> dict:
         rules.check_carrier_known(resolved_carrier.get("id"), bill.get("carrier_name", ""))
     ))
 
+    # A bill for another carrier's shipment must not be paid on its own contract
+    if resolved_carrier.get("id") and state.get("shipment"):
+        findings.append(_finding_to_dict(rules.check_shipment_carrier(resolved_carrier, state["shipment"])))
+
     # 3. Internal total consistency (base + fsc + gst = total) and a valid date
     findings.append(_finding_to_dict(rules.check_total_amount(bill)))
     findings.append(_finding_to_dict(rules.check_bill_date(bill.get("bill_date"))))

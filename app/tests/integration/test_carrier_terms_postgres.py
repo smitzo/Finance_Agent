@@ -108,3 +108,11 @@ async def test_rates_follow_the_shipment_weight(workspace):
     for weight in (95.48, 80):  # each part is under 100 kg, the shipment is not
         part = await workspace.audit("SHP-PARTS", weight, 12.0)
         assert (part["decision"], part["issues"]) == ("auto_approve", {})
+
+
+@pytest.mark.asyncio
+async def test_a_bill_from_another_carrier_goes_to_a_person(workspace):
+    await workspace.shipment("SHP-B", [500], carrier="CAR-B")
+    result = await workspace.audit("SHP-B", 500, 12.0)  # right for CAR-A's contract, but CAR-B carried it
+    assert (result["decision"], set(result["issues"])) == ("flag", {"SHIPMENT_CARRIER_MISMATCH"})
+    assert "booked with Nilgiri Roadlines" in result["issues"]["SHIPMENT_CARRIER_MISMATCH"]["message"]

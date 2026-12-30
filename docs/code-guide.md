@@ -66,6 +66,7 @@ This guide identifies methods that define product behavior. Small serializers an
 
 - `check_duplicate`
 - `check_carrier_known`
+- `check_shipment_carrier`
 - `check_bill_date`
 - `check_contract_active`
 - `check_rate`

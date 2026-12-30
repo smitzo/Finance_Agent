@@ -97,7 +97,7 @@ The state includes the raw bill, tenant, resolved evidence, findings, confidence
 ## Deterministic validation sequence
 
 1. Duplicate number check against earlier-ingested bills, on normalized numbers.
-2. Known-carrier check.
+2. Known-carrier check, and that the carrier is the one the shipment was booked with.
 3. Bill-date check (unparseable dates are hard errors).
 4. Internal total check (₹1 tolerance).
 5. Supplemental graph anomaly findings.

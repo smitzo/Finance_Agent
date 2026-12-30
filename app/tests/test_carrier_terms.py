@@ -1,11 +1,11 @@
-"""Terms real carrier contracts use: weight slabs."""
+"""Terms real carrier contracts use: weight slabs and who carried the load."""
 
 import pytest
 from pydantic import ValidationError
 
 from app.agent import agent as agent_module
 from app.agent import llm_service
-from app.agent.rules import check_min_weight, pick_rate_row, shipment_weight
+from app.agent.rules import check_min_weight, check_shipment_carrier, pick_rate_row, shipment_weight
 from app.api.records_routes import ContractIn
 from app.services.graph_service import _highest_rate_rows
 
@@ -124,3 +124,13 @@ async def test_the_model_is_told_the_weight_when_contracts_still_overlap(monkeyp
         {"bill_date": "2026-10-10"}, [_candidate("A", [HEAVY], 200), _candidate("B", [HEAVY], 200)], None, 200)
     assert chosen["id"] == "B"
     assert '"shipment_weight_kg": 200' in seen[0] and "100-999.99 kg" in seen[0]
+
+
+# Who carried the load
+
+def test_a_bill_from_another_carrier_is_an_error():
+    shipment = {"id": "SHP-1", "carrier_id": "CAR-B", "carrier_name": "Nilgiri Roadlines"}
+    assert check_shipment_carrier({"id": "CAR-B", "name": "Nilgiri Roadlines"}, shipment).severity == "ok"
+    finding = check_shipment_carrier({"id": "CAR-A", "name": "Konkan Roadways"}, shipment)
+    assert (finding.code, finding.severity) == ("SHIPMENT_CARRIER_MISMATCH", "error")
+    assert "booked with Nilgiri Roadlines, but Konkan Roadways billed it" in finding.message

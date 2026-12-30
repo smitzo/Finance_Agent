@@ -12,6 +12,7 @@
 | Missing carrier ID with similar name | Bounded fuzzy normalization | LLM service |
 | Unparseable bill date | Hard error; contract checks cannot run | `check_bill_date` |
 | Explicit unknown carrier ID | Deterministic error; skip ambiguity work | `check_carrier_known` |
+| Bill from a carrier other than the shipment's | Error; a person decides, since subcontracting can be legitimate | `check_shipment_carrier` |
 | No contract for carrier/lane | Error finding | `check_contract_active(None, ...)` |
 | Expired/future contract | Error finding | ISO-date comparisons |
 | Shipment names its contract | That contract is used; no ambiguity penalty | `resolve_ambiguity` |

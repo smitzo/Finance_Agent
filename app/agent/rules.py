@@ -229,6 +229,21 @@ def check_carrier_known(carrier_id: str | None, carrier_name: str) -> Finding:
     return Finding(code="CARRIER_KNOWN", severity="ok", message=f"Carrier {carrier_id} found")
 
 
+def check_shipment_carrier(carrier: dict, shipment: dict) -> Finding:
+    """The bill must come from the carrier the shipment was booked with."""
+    booked = shipment.get("carrier_name") or shipment.get("carrier_id")
+    if carrier["id"] == shipment.get("carrier_id"):
+        return Finding(code="SHIPMENT_CARRIER_MATCH", severity="ok",
+                       message=f"Shipment {shipment['id']} was booked with {booked}")
+    return Finding(
+        code="SHIPMENT_CARRIER_MISMATCH",
+        severity="error",
+        message=(f"Shipment {shipment['id']} was booked with {booked}, "
+                 f"but {carrier.get('name') or carrier['id']} billed it"),
+        detail={"shipment_carrier_id": shipment.get("carrier_id"), "billing_carrier_id": carrier["id"]},
+    )
+
+
 def check_contract_active(contract: dict | None, bill_date: str) -> Finding:
     if not contract:
         return Finding(
