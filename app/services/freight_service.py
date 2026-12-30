@@ -37,6 +37,7 @@ INGEST_ALLOWED_FIELDS = {
     "billing_unit",
     "base_charge",
     "fuel_surcharge",
+    "extra_charges",
     "gst_amount",
     "total_amount",
 }

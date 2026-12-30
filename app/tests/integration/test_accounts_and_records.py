@@ -192,6 +192,23 @@ async def test_master_data_crud_and_dependency_guards(api):
     shipment_id = shipment.json()["id"]
     assert shipment.json()["bol_count"] == 1 and shipment.json()["delivered_weight_kg"] == 600
 
+    # Weight slabs, agreed extras, volume and services are stored, replaced and cleared.
+    slabs = [{**RATE_ROW, "max_weight_kg": 99.99}, {**RATE_ROW, "rate_per_kg": 9, "min_weight_kg": 100}]
+    terms = {"rate_card": slabs, "volumetric_divisor": 5000, "extra_charges": [{"type": "pickup", "amount": 150}]}
+    updated = await api.patch(f"/contracts/{contract_id}", headers=admin, json=terms)
+    assert updated.status_code == 200, updated.text
+    assert len(updated.json()["rate_card"]) == 2 and updated.json()["volumetric_divisor"] == 5000
+    assert updated.json()["extra_charges"] == [{"type": "pickup", "amount": 150, "always": False}]
+    for bad in ({"rate_card": [RATE_ROW, RATE_ROW]}, {"extra_charges": [{"type": "bribe", "amount": 1}]},
+                {"extra_charges": terms["extra_charges"] * 2}):
+        assert (await api.patch(f"/contracts/{contract_id}", headers=admin, json=bad)).status_code == 422
+    cleared = await api.patch(f"/contracts/{contract_id}", headers=admin,
+                              json={"volumetric_divisor": None, "extra_charges": []})
+    assert cleared.json()["volumetric_divisor"] is None and cleared.json()["extra_charges"] == []
+    packed = await api.patch(f"/shipments/{shipment_id}", headers=admin,
+                             json={"volume_m3": 0.5, "extra_services": ["pickup"]})
+    assert packed.json()["volume_m3"] == 0.5 and packed.json()["extra_services"] == ["pickup"]
+
     bol = await api.post(f"/shipments/{shipment_id}/bols", headers=admin,
                          json={"delivery_date": "2025-06-07", "actual_weight_kg": 350})
     bol_id = bol.json()["id"]

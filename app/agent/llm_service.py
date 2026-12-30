@@ -212,6 +212,18 @@ def lowest_rate_contract(candidate_contracts: list[dict]) -> dict:
     return min(candidate_contracts, key=lambda c: (rate(c), str(c.get("id"))))
 
 
+def _contract_terms(contract: dict) -> dict:
+    """What may tell overlapping contracts apart. Never includes a price."""
+    row = contract.get("matched_rate_row") or {}
+    return {
+        "effective_date": contract.get("effective_date"),
+        "expiry_date": contract.get("expiry_date"),
+        "notes": (contract.get("notes") or "").strip(),
+        "lane_description": row.get("description"),
+        "weight_range": weight_range(row),
+    }
+
+
 async def resolve_ambiguous_contract(
     bill: dict,
     candidate_contracts: list[dict],
@@ -226,14 +238,18 @@ async def resolve_ambiguous_contract(
     if len(candidate_contracts) == 1:
         return candidate_contracts[0], "Single eligible contract"
 
-    candidates_json = json.dumps([{
-        "id": c["id"],
-        "effective_date": c.get("effective_date"),
-        "expiry_date": c.get("expiry_date"),
-        "notes": c.get("notes", ""),
-        "lane_description": (c.get("matched_rate_row") or {}).get("description"),
-        "weight_range": weight_range(c.get("matched_rate_row") or {}),
-    } for c in candidate_contracts], indent=2)
+    # Contracts alike in everything the model may see leave it only a guess, so the
+    # lowest rate stands for them; the model separates what is really different.
+    alike: dict[str, list[dict]] = {}
+    for c in candidate_contracts:
+        alike.setdefault(json.dumps(_contract_terms(c), sort_keys=True), []).append(c)
+    distinct = [lowest_rate_contract(group) for group in alike.values()]
+    if len(distinct) == 1:
+        ids = ", ".join(sorted(str(c["id"]) for c in candidate_contracts))
+        return distinct[0], f"Only the price separates {ids}; chose the lowest contracted rate (auditor-favourable)"
+    candidate_contracts = distinct
+
+    candidates_json = json.dumps([{"id": c["id"], **_contract_terms(c)} for c in candidate_contracts], indent=2)
 
     context = json.dumps({
         "bill_date": bill.get("bill_date"),

@@ -67,6 +67,7 @@ class AgentState(TypedDict):
     bols: list[dict]
     prior_billed_weight: float
     prior_bill_ids: list[str]
+    prior_extra_charges: dict[str, float]
     existing_bill_ids: list[str]
     graph_anomalies: list[dict]
 
@@ -107,10 +108,32 @@ def _has_rate_for_weight(contract: dict) -> bool:
     return contract.get("matched_rate_row", {}) is not None
 
 
-def _contract_covers_weight(bill: dict, contract: dict, weight: float) -> bool:
-    return _has_rate_for_weight(contract) and (
-        rules.check_min_weight(bill, contract.get("matched_rate_row") or {}, weight).severity != "error"
+def _contract_covers_weight(state: AgentState, contract: dict) -> bool:
+    return _has_rate_for_weight(contract) and rules.check_min_weight(
+        state["bill"], contract.get("matched_rate_row") or {}, _rating_weight(state, contract),
+    ).severity != "error"
+
+
+def _rating_weight(state: AgentState, contract: dict | None = None) -> float:
+    return rules.rating_weight(state["bill"], state.get("shipment"), state.get("bols"), contract)
+
+
+def _weight_finding(state: AgentState, contract: dict | None = None) -> Finding:
+    shipment = state.get("shipment")
+    return rules.check_weight_vs_bol(
+        state["bill"], state.get("bols", []), state.get("prior_billed_weight", 0.0), state.get("prior_bill_ids"),
+        (shipment or {}).get("total_weight_kg"), rules.volumetric_weight(shipment, contract),
     )
+
+
+def _volumetric_possible(shipment: dict | None, contracts: list[dict] | None) -> bool:
+    return any(rules.volumetric_weight(shipment, contract) for contract in contracts or [])
+
+
+def _weight_awaits_contract(state: AgentState) -> bool:
+    """Billed above the actual weight, but one of the contracts may charge by size."""
+    return (_volumetric_possible(state.get("shipment"), state.get("all_candidate_contracts"))
+            and _weight_finding(state).severity == "error")
 
 
 async def load_context(state: AgentState) -> dict:
@@ -146,6 +169,9 @@ async def load_context(state: AgentState) -> dict:
         # Duplicates are decided from PostgreSQL in ingestion order; the projection's
         # order-blind duplicate signal would also flag the original bill.
         graph_anomalies = await get_graph_service().detect_anomalies_for_bill(tenant_id, bill_id, include_duplicates=False)
+        if _volumetric_possible(ctx.shipment, ctx.contracts):
+            # The projection knows actual weights only; check_weight_vs_bol also knows the size.
+            graph_anomalies = [a for a in graph_anomalies if a.get("code") != "GRAPH_WEIGHT_OVER_BOL"]
     except Exception as exc:  # projection outage must not stop the audit
         logger.warning("[%s] Graph anomalies unavailable: %s", bill_id, exc)
         audit.append({"event": "graph_anomalies_unavailable", "error": str(exc)[:200], "ts": _now()})
@@ -181,6 +207,7 @@ async def load_context(state: AgentState) -> dict:
         "bols": ctx.bols,
         "prior_billed_weight": ctx.prior_billed_weight,
         "prior_bill_ids": ctx.prior_bill_ids,
+        "prior_extra_charges": ctx.prior_extra_charges,
         "existing_bill_ids": ctx.duplicate_bill_ids,
         "graph_anomalies": graph_anomalies,
         "findings": [],
@@ -232,14 +259,15 @@ async def validate(state: AgentState) -> dict:
     # 5. Graph-native anomaly findings from traversal/Cypher layer
     findings.extend(state.get("graph_anomalies", []))
 
-    # 4. Weight vs BOL (always deterministic — not contract-dependent)
-    findings.append(_finding_to_dict(rules.check_weight_vs_bol(
-        bill,
-        state.get("bols", []),
-        state.get("prior_billed_weight", 0.0),
-        state.get("prior_bill_ids"),
-        (state.get("shipment") or {}).get("total_weight_kg"),
-    )))
+    # 4. Weight vs BOL (always deterministic). Above the actual weight it waits for
+    # the contract when that may charge volumetric weight.
+    if not _weight_awaits_contract(state):
+        weight = _weight_finding(state)
+        shipment = state.get("shipment")
+        if (weight.severity == "error" and shipment and not shipment.get("volume_m3")
+                and any(c.get("volumetric_divisor") for c in state.get("all_candidate_contracts") or [])):
+            weight.message += ". The contract allows volumetric weight: record the shipment's volume if it applies"
+        findings.append(_finding_to_dict(weight))
 
     audit = [{"event": "validation_complete", "finding_count": len(findings), "ts": _now()}]
     err_count = len([f for f in findings if f.get("severity") == "error"])
@@ -251,6 +279,16 @@ async def validate(state: AgentState) -> dict:
 # Node: resolve_ambiguity
 
 async def resolve_ambiguity(state: AgentState) -> dict:
+    """Choose the governing contract, then check everything that depends on it."""
+    result = await _resolve_contract(state)
+    if _weight_awaits_contract(state):
+        result["findings"] = [
+            *result["findings"], _finding_to_dict(_weight_finding(state, result["chosen_contract"])),
+        ]
+    return result
+
+
+async def _resolve_contract(state: AgentState) -> dict:
     """
     If there is exactly one candidate contract, confirm it.
     If multiple overlap, use the LLM to pick the best match given the bill details.
@@ -292,7 +330,7 @@ async def resolve_ambiguity(state: AgentState) -> dict:
     contract_ambiguous = False
     shipment = state.get("shipment") or {}
     # Weight picks the slab by rule; only what overlaps after that needs the model.
-    weight = rules.shipment_weight(bill, shipment, state.get("bols"))
+    weight = _rating_weight(state)
     shipment_contract = next((c for c in candidates if c["id"] == shipment.get("contract_id")), None)
 
     if shipment_contract is not None:
@@ -319,7 +357,7 @@ async def resolve_ambiguity(state: AgentState) -> dict:
 
         eligible_candidates = [
             c for c in active_candidates
-            if _contract_covers_weight(bill, c, weight)
+            if _contract_covers_weight(state, c)
         ]
         if not any(_has_rate_for_weight(c) for c in active_candidates):
             logger.info("[%s] Stage=resolve_ambiguity done no rate for weight", bill_id)
@@ -375,7 +413,7 @@ async def resolve_ambiguity(state: AgentState) -> dict:
             "contract_ambiguous": contract_ambiguous,
             "findings": [
                 _finding_to_dict(rules.check_contract_active(chosen, bill.get("bill_date", ""))),
-                _finding_to_dict(rules.rate_missing_for_weight([chosen], bill.get("lane"), weight)),
+                _finding_to_dict(rules.rate_missing_for_weight([chosen], bill.get("lane"), _rating_weight(state, chosen))),
             ],
             "audit": audit,
         }
@@ -385,10 +423,13 @@ async def resolve_ambiguity(state: AgentState) -> dict:
     recheck_findings: list[dict] = []
 
     recheck_findings.append(_finding_to_dict(rules.check_contract_active(chosen, bill.get("bill_date", ""))))
-    recheck_findings.append(_finding_to_dict(rules.check_min_weight(bill, rate_row, weight)))
+    recheck_findings.append(_finding_to_dict(rules.check_min_weight(bill, rate_row, _rating_weight(state, chosen))))
     recheck_findings.append(_finding_to_dict(rules.check_rate(bill, rate_row, bill.get("bill_date", ""))))
     recheck_findings.append(_finding_to_dict(rules.check_fuel_surcharge(bill, rate_row, bill.get("bill_date", ""))))
     recheck_findings.append(_finding_to_dict(rules.check_base_charge(bill, rate_row)))
+    extras = rules.check_extra_charges(bill, chosen, shipment, state.get("prior_extra_charges"))
+    if extras:
+        recheck_findings.append(_finding_to_dict(extras))
     recheck_findings.append(_finding_to_dict(rules.check_uom_mismatch(bill, rate_row)))
     recheck_findings.append(_finding_to_dict(rules.check_gst(bill, rate_row)))
 

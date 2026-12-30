@@ -99,18 +99,18 @@ The state includes the raw bill, tenant, resolved evidence, findings, confidence
 1. Duplicate number check against earlier-ingested bills, on normalized numbers.
 2. Known-carrier check, and that the carrier is the one the shipment was booked with.
 3. Bill-date check (unparseable dates are hard errors).
-4. Internal total check (₹1 tolerance).
+4. Internal total check: base + fuel + extra charges + GST (₹1 tolerance).
 5. Supplemental graph anomaly findings.
-6. Weight versus delivered BOL weight minus weight billed on earlier, non-rejected bills.
+6. Weight versus delivered BOL weight minus weight billed on earlier, non-rejected bills. A bill above the actual weight waits for step 9 when a contract may charge volumetric weight.
 7. Skip model work if a duplicate, unknown carrier, invalid date, weight mismatch, or inconsistent total is already decisive.
 8. Pick each contract's rate row by the shipment's weight, then select the shipment's contract, a single active contract, or resolve a genuine overlap (only that case reduces confidence).
-9. Re-run contract-dependent date, weight-slab, rate, surcharge, base-charge (per kg or per truck), GST and UOM checks against the chosen contract.
+9. Re-run contract-dependent date, weight-slab, rate, surcharge, base-charge (per kg or per truck), extra-charge, GST and UOM checks against the chosen contract.
 10. De-duplicate findings by code, with the later contract-specific result winning.
 11. Compute confidence and route the workflow.
 
 ## Persistence ownership
 
-Alembic owns application tables through migrations `0000` to `0007`. `AsyncPostgresSaver.setup()` owns the LangGraph checkpoint tables. Alembic excludes those tables from autogeneration so the two migration systems do not fight over ownership.
+Alembic owns application tables through the migrations in `migrations/versions`. `AsyncPostgresSaver.setup()` owns the LangGraph checkpoint tables. Alembic excludes those tables from autogeneration so the two migration systems do not fight over ownership.
 
 ## Concurrency invariants
 

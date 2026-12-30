@@ -53,6 +53,7 @@ def _initial_state(bill_id: str, tenant_id: str, bill: dict) -> dict:
         "bols": [],
         "prior_billed_weight": 0.0,
         "prior_bill_ids": [],
+        "prior_extra_charges": {},
         "existing_bill_ids": [],
         "graph_anomalies": [],
         "findings": [],

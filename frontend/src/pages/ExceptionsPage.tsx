@@ -19,6 +19,7 @@ import { RiskAssessmentCard } from "../features/scoring/RiskAssessmentCard";
 import { ReviewPanel } from "../features/bills/ReviewPanel";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatNumber, formatPercent, formatRelative, humanize } from "../lib/format";
+import { extraTotal } from "../lib/extraCharges";
 import { href, replaceParams } from "../lib/router";
 import { useAsync, useDebounced } from "../lib/useAsync";
 import type { BillSummary, Issue } from "../types";
@@ -232,7 +233,7 @@ function ReviewQueue({ state, onChanged, offset, onOffset, resetKey, filtered }:
                   items={[
                     ["Weight", formatNumber(bill.billed_weight_kg, " kg")],
                     ["Rate", bill.rate_per_kg != null ? `${formatCurrency(bill.rate_per_kg, true)}/kg` : bill.billing_unit === "FTL" ? "FTL" : "—"],
-                    ["Base + fuel", formatCurrency((bill.base_charge ?? 0) + (bill.fuel_surcharge ?? 0), true)],
+                    [bill.extra_charges?.length ? "Base + fuel + extras" : "Base + fuel", formatCurrency((bill.base_charge ?? 0) + (bill.fuel_surcharge ?? 0) + extraTotal(bill.extra_charges), true)],
                     ["GST", formatCurrency(bill.gst_amount, true)],
                     ["Contract", bill.evidence?.chosen_contract?.id ?? "None"],
                     ["Shipment", bill.shipment_reference ?? "None"],

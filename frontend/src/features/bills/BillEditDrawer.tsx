@@ -23,6 +23,7 @@ export function BillEditDrawer({ bill, onClose, onSaved }: { bill: Bill | null; 
         rate_per_kg: bill.rate_per_kg,
         base_charge: bill.base_charge,
         fuel_surcharge: bill.fuel_surcharge,
+        extra_charges: bill.extra_charges ?? [],
         gst_amount: bill.gst_amount,
         total_amount: bill.total_amount,
       });

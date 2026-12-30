@@ -75,6 +75,7 @@ This guide identifies methods that define product behavior. Small serializers an
 - `check_min_weight`
 - `check_fuel_surcharge`
 - `check_base_charge`
+- `check_extra_charges`
 - `check_weight_vs_bol`
 - `check_uom_mismatch`
 - `check_total_amount`

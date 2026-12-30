@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.bill_filters import BillFilters
 from app.api.dates import bill_date, date_param
+from app.api.extra_charges import ExtraCharge
 from app.auth import (
     AuthenticatedUser,
     current_tenant,
@@ -93,6 +94,7 @@ class FreightBillIn(BaseModel):
     billing_unit: str = Field(default="kg", min_length=1, max_length=20)
     base_charge: float = Field(ge=0)
     fuel_surcharge: float = Field(ge=0)
+    extra_charges: list[ExtraCharge] | None = Field(default=None, max_length=20)
     gst_amount: float = Field(ge=0)
     total_amount: float = Field(gt=0)
 
@@ -134,6 +136,7 @@ class FreightBillPatch(BaseModel):
     billing_unit: str | None = Field(default=None, min_length=1, max_length=20)
     base_charge: float | None = Field(default=None, ge=0)
     fuel_surcharge: float | None = Field(default=None, ge=0)
+    extra_charges: list[ExtraCharge] | None = Field(default=None, max_length=20)
     gst_amount: float | None = Field(default=None, ge=0)
     total_amount: float | None = Field(default=None, gt=0)
     note: str | None = Field(default=None, max_length=2000)
@@ -567,6 +570,8 @@ async def correct_freight_bill(
         if value is None and field not in {"carrier_id", "shipment_reference", "rate_per_kg"}:
             continue
         old = getattr(fb, field)
+        if field == "extra_charges":
+            old = old or []
         if _comparable(old) != _comparable(value):
             changes[field] = {"from": old, "to": value}
     if not changes:

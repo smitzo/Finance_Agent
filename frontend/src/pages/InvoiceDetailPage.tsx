@@ -19,6 +19,7 @@ import { ReviewPanel } from "../features/bills/ReviewPanel";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatDateTime, formatDuration, formatNumber, formatPercent, humanize } from "../lib/format";
 import { href, navigate } from "../lib/router";
+import { EXTRA_LABELS } from "../lib/extraCharges";
 import { weightRange } from "../lib/rates";
 import { useAsync, usePolling } from "../lib/useAsync";
 import type { AuditEvent, Bill, Issue, RateRow } from "../types";
@@ -155,9 +156,10 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
               {[
                 ["Base charge", data.base_charge],
                 ["Fuel surcharge", data.fuel_surcharge],
+                ...(data.extra_charges ?? []).map((extra) => [EXTRA_LABELS[extra.type] ?? humanize(extra.type), extra.amount]),
                 ["GST", data.gst_amount],
-              ].map(([label, value]) => (
-                <div key={label as string} className="flex justify-between"><span className="text-slate-500 dark:text-zinc-400">{label}</span><span className="tabular-nums">{formatCurrency(value as number | null, true)}</span></div>
+              ].map(([label, value], index) => (
+                <div key={`${label}-${index}`} className="flex justify-between"><span className="text-slate-500 dark:text-zinc-400">{label}</span><span className="tabular-nums">{formatCurrency(value as number | null, true)}</span></div>
               ))}
               <div className="mt-1 flex justify-between border-t border-slate-200 pt-3 font-semibold dark:border-white/10"><span>Invoice total</span><span className="tabular-nums">{formatCurrency(data.total_amount, true)}</span></div>
               {data.approved_amount != null ? (

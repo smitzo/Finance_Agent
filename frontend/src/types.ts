@@ -107,6 +107,14 @@ export type RateRow = {
   gst_percent?: number | null;
 };
 
+export type ExtraService = "pickup" | "delivery" | "loading" | "unloading" | "docket" | "detention" | "toll" | "insurance";
+
+/** One extra line on a bill, before GST. */
+export type ExtraCharge = { type: ExtraService | "other"; amount: number };
+
+/** The most a contract allows per shipment for one extra. */
+export type AgreedCharge = { type: ExtraService; amount: number; always?: boolean };
+
 export type BillEvidence = {
   scoring_policy?: PolicyVersion | null;
   risk_assessment?: RiskAssessment | null;
@@ -132,6 +140,7 @@ export type Bill = BillSummary & {
   billing_unit: string | null;
   base_charge: number | null;
   fuel_surcharge: number | null;
+  extra_charges?: ExtraCharge[];
   gst_amount: number | null;
   decision_reason: string | null;
   evidence: BillEvidence | null;
@@ -160,6 +169,7 @@ export type BillInput = {
   billing_unit?: string;
   base_charge: number;
   fuel_surcharge: number;
+  extra_charges?: ExtraCharge[];
   gst_amount: number;
   total_amount: number;
 };
@@ -223,6 +233,8 @@ export type Contract = {
   status: string;
   notes: string | null;
   rate_card: RateRow[];
+  extra_charges?: AgreedCharge[];
+  volumetric_divisor?: number | null;
   is_active_today: boolean;
 };
 
@@ -234,6 +246,8 @@ export type ContractInput = {
   status: string;
   notes?: string | null;
   rate_card: RateRow[];
+  extra_charges?: AgreedCharge[];
+  volumetric_divisor?: number | null;
 };
 
 export type Bol = {
@@ -260,6 +274,8 @@ export type Shipment = {
   shipment_date: string | null;
   status: string | null;
   total_weight_kg: number | null;
+  volume_m3?: number | null;
+  extra_services?: ExtraService[];
   notes: string | null;
   bol_count: number;
   delivered_weight_kg: number;
@@ -280,6 +296,8 @@ export type ShipmentInput = {
   shipment_date: string;
   status?: string;
   total_weight_kg: number;
+  volume_m3?: number | null;
+  extra_services?: ExtraService[];
   notes?: string | null;
   bols?: BolInput[];
 };

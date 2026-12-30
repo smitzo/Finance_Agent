@@ -56,6 +56,7 @@ def bill_detail(fb: FreightBill) -> dict:
         "billing_unit": fb.billing_unit,
         "base_charge": fb.base_charge,
         "fuel_surcharge": fb.fuel_surcharge,
+        "extra_charges": fb.extra_charges or [],
         "gst_amount": fb.gst_amount,
         "decision_reason": fb.decision_reason,
         "evidence": fb.evidence,

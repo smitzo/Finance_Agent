@@ -1,4 +1,5 @@
-"""Terms real carrier contracts use: weight slabs, who carried the load, and billing a shipment once."""
+"""Terms real carrier contracts use: weight slabs, who carried the load, billing a shipment once,
+agreed extra charges and volumetric weight."""
 
 import pytest
 from pydantic import ValidationError
@@ -6,12 +7,18 @@ from pydantic import ValidationError
 from app.agent import agent as agent_module
 from app.agent import llm_service
 from app.agent.rules import (
+    check_extra_charges,
+    check_gst,
     check_min_weight,
     check_shipment_carrier,
+    check_total_amount,
     check_weight_vs_bol,
     pick_rate_row,
+    rating_weight,
     shipment_weight,
+    volumetric_weight,
 )
+from app.agent.scoring import ScoringPolicy, assess_risk
 from app.api.records_routes import ContractIn
 from app.services.graph_service import _highest_rate_rows
 
@@ -127,9 +134,20 @@ async def test_the_model_is_told_the_weight_when_contracts_still_overlap(monkeyp
         return '{"chosen_contract_id": "B", "reasoning": "express"}'
     monkeypatch.setattr(llm_service, "_call_llm", answer)
     chosen, _ = await llm_service.resolve_ambiguous_contract(
-        {"bill_date": "2026-10-10"}, [_candidate("A", [HEAVY], 200), _candidate("B", [HEAVY], 200)], None, 200)
+        {"bill_date": "2026-10-10"}, [_candidate("A", [HEAVY], 200), {**_candidate("B", [HEAVY], 200), "notes": "Express"}], None, 200)
     assert chosen["id"] == "B"
     assert '"shipment_weight_kg": 200' in seen[0] and "100-999.99 kg" in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_contracts_that_differ_only_in_price_are_not_left_to_the_model(monkeypatch):
+    async def boom(*_a, **_k):
+        raise AssertionError("nothing for the model to decide")
+    monkeypatch.setattr(llm_service, "_call_llm", boom)
+    dear = {**HEAVY, "rate_per_kg": 15.0}
+    chosen, note = await llm_service.resolve_ambiguous_contract(
+        {"bill_date": "2026-10-10"}, [_candidate("DEAR", [dear], 200), _candidate("FAIR", [HEAVY], 200)], None, 200)
+    assert chosen["id"] == "FAIR" and "Only the price separates" in note
 
 
 # Who carried the load
@@ -175,3 +193,67 @@ def test_a_repeat_is_caught_from_the_booked_weight_without_a_bol():
     assert _weight(500, [], prior=500, booked_weight=500).severity == "error"
     assert _weight(250, [], prior=250, booked_weight=500).code == "NO_BOL"
     assert _weight(500, [], booked_weight=500).code == "NO_BOL"
+
+
+# Agreed extra charges
+
+TERMS = {"extra_charges": [{"type": "pickup", "amount": 150, "always": False}, {"type": "docket", "amount": 50, "always": True}]}
+
+
+def _extras(*charges, used=("pickup",), prior=None):
+    bill = {"extra_charges": [{"type": kind, "amount": amount} for kind, amount in charges]}
+    return check_extra_charges(bill, TERMS, {"extra_services": list(used)}, prior)
+
+
+def test_agreed_extras_reconcile_and_their_gst_counts():
+    assert _extras(("pickup", 150), ("docket", 50)).severity == "ok"
+    assert _extras(("docket", 50), used=()).severity == "ok"  # applies to every shipment
+    assert check_extra_charges({"extra_charges": None}, TERMS) is None
+    bill = {"bill_date": "2026-10-10", "base_charge": 1000, "fuel_surcharge": 0, "gst_amount": 207, "total_amount": 1357,
+            "extra_charges": [{"type": "pickup", "amount": 150}]}
+    assert check_gst(bill, {"gst_percent": 18}).severity == "ok"
+    assert check_total_amount(bill).severity == "ok"
+    assert check_total_amount({**bill, "extra_charges": []}).severity == "error"
+
+
+@pytest.mark.parametrize("charges,used,prior,overcharge,reason", [
+    ([("pickup", 150)], (), None, 150, "does not record this service"),
+    ([("pickup", 200)], ("pickup",), None, 50, "above the agreed"),
+    ([("pickup", 100), ("pickup", 100)], ("pickup",), None, 50, "above the agreed"),
+    ([("pickup", 150)], ("pickup",), {"pickup": 150}, 150, "already billed"),
+    ([("detention", 900)], ("detention",), None, 900, "not agreed"),
+    ([("other", 75), ("pickup", 150)], ("pickup",), None, 75, "not agreed"),
+])
+def test_extras_beyond_the_agreement_are_overcharges(charges, used, prior, overcharge, reason):
+    finding = _extras(*charges, used=used, prior=prior)
+    assert (finding.code, finding.severity) == ("EXTRA_CHARGE_MISMATCH", "error")
+    assert finding.detail["overcharge"] == overcharge and reason in finding.message
+    risk = assess_risk({"total_amount": 5000}, [{"code": finding.code, "severity": "error", "detail": finding.detail}],
+                       False, ScoringPolicy())
+    assert risk["identified_overcharge"] == overcharge
+
+
+# Volumetric weight
+
+VOLUMETRIC = {"volumetric_divisor": 5000}
+
+
+def test_volumetric_weight_needs_the_contract_and_our_own_volume():
+    shipment = {"volume_m3": 0.5, "status": "delivered", "total_weight_kg": 60}
+    assert volumetric_weight(shipment, VOLUMETRIC) == 100
+    assert volumetric_weight(shipment, {}) is None
+    assert volumetric_weight({}, VOLUMETRIC) is None
+    bols = [{"actual_weight_kg": 60}]
+    assert rating_weight({}, shipment, bols, VOLUMETRIC) == 100
+    assert rating_weight({}, shipment, bols, None) == 60
+    assert rating_weight({}, {**shipment, "volume_m3": 0.1}, bols, VOLUMETRIC) == 60
+
+
+def test_weight_may_be_billed_by_size_up_to_the_volumetric_weight():
+    assert _weight(100, [60]).severity == "error"
+    assert _weight(100, [60], volumetric=100).severity == "ok"
+    assert _weight(60, [60], volumetric=100).severity == "ok"
+    over = _weight(130, [60], volumetric=100)
+    assert over.severity == "error" and "volumetric" in over.message
+    again = _weight(100, [60], prior=100, volumetric=100)
+    assert again.severity == "error" and "already billed" in again.message

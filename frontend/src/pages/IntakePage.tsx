@@ -10,6 +10,7 @@ import { useToast } from "../context/ToastContext";
 import { BillForm, emptyBillForm, toBillInput, validateBillForm, type BillFormErrors, type BillFormState } from "../features/bills/BillForm";
 import { api } from "../lib/api";
 import { csvToObjects, downloadText, toCsv } from "../lib/csv";
+import { parseExtras } from "../lib/extraCharges";
 import { formatCurrency } from "../lib/format";
 import { href, navigate } from "../lib/router";
 import type { BillInput, BulkIngestResult } from "../types";
@@ -29,10 +30,11 @@ const TEMPLATE_HEADERS = [
   "gst_amount",
   "total_amount",
   "idempotency_key",
+  "extra_charges",
 ];
 
 const TEMPLATE_ROWS = [
-  ["KRW/25-26/00412", "2025-10-14", "", "Konkan Roadways Pvt Ltd", "", "DEL-BOM", "kg", "850", "12.00", "10200", "816", "1322", "12338", "erp-ap-00412"],
+  ["KRW/25-26/00412", "2025-10-14", "", "Konkan Roadways Pvt Ltd", "", "DEL-BOM", "kg", "850", "12.00", "10200", "816", "2010", "13176", "erp-ap-00412", "pickup:150"],
 ];
 
 type ParsedRow = { line: number; input: BillInput | null; errors: string[] };
@@ -66,6 +68,8 @@ function toRow(record: Record<string, unknown>, line: number): ParsedRow {
   const fsc = num(record.fuel_surcharge) ?? 0;
   const gst = num(record.gst_amount) ?? 0;
   const total = num(record.total_amount);
+  const extras = parseExtras(record.extra_charges);
+  if (!extras) errors.push("extra_charges must look like pickup:150; loading:200");
   if (!weight || weight <= 0) errors.push("billed_weight_kg must be > 0");
   if (unit === "kg" && (!rate || rate <= 0)) errors.push("rate_per_kg required for per-kg bills");
   if (base == null || base < 0) errors.push("base_charge missing");
@@ -86,6 +90,7 @@ function toRow(record: Record<string, unknown>, line: number): ParsedRow {
       rate_per_kg: rate,
       base_charge: base!,
       fuel_surcharge: fsc,
+      ...(extras?.length ? { extra_charges: extras } : {}),
       gst_amount: gst,
       total_amount: total!,
       ...(text("idempotency_key") ? { idempotency_key: text("idempotency_key") } : {}),
@@ -267,7 +272,7 @@ function BatchImport() {
       >
         <span className="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-zinc-200"><FileSpreadsheet className="h-5 w-5" /></span>
         <p className="mt-3 text-sm font-semibold">Drop a CSV or JSON file, or choose one</p>
-        <p className="mt-1 max-w-lg text-xs text-slate-500 dark:text-zinc-400">One invoice per row. Dates may be YYYY-MM-DD or DD/MM/YYYY. Leave carrier_id empty if your ERP does not have it — the audit matches the carrier by name.</p>
+        <p className="mt-1 max-w-lg text-xs text-slate-500 dark:text-zinc-400">One invoice per row. Dates may be YYYY-MM-DD or DD/MM/YYYY. Write extra charges as pickup:150; loading:200. Leave carrier_id empty if your ERP does not have it — the audit matches the carrier by name.</p>
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <span className="inline-flex items-center gap-1">
             <Button variant="secondary" icon={<Upload className="h-4 w-4" />} onClick={() => fileRef.current?.click()}>Choose file</Button>

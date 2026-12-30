@@ -86,7 +86,8 @@ async def workspace():
         Carrier(id="CAR-A", tenant_id=ws.tenant, name="Konkan Roadways", carrier_code="KRW"),
         Carrier(id="CAR-B", tenant_id=ws.tenant, name="Nilgiri Roadlines", carrier_code="NRL"),
         CarrierContract(id="CC-A", tenant_id=ws.tenant, carrier_id="CAR-A", effective_date="2026-04-01",
-                        expiry_date="2027-03-31", status="active", rate_card=SLABS),
+                        expiry_date="2027-03-31", status="active", rate_card=SLABS,
+                        volumetric_divisor=5000, extra_charges=[{"type": "pickup", "amount": 150, "always": False}]),
     )
     yield ws
     async with AsyncSessionLocal() as db:
@@ -126,3 +127,40 @@ async def test_a_small_shipment_is_not_paid_twice(workspace):
     assert (first["decision"], first["issues"]) == ("auto_approve", {})
     assert again["decision"] == "dispute"
     assert "already billed" in again["issues"]["WEIGHT_MISMATCH"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_agreed_extras_are_paid_once_per_shipment(workspace):
+    await workspace.shipment("SHP-PICKUP", [150, 150], extra_services=["pickup"])
+    await workspace.shipment("SHP-NONE", [150])
+
+    def extra(weight):
+        return {"extra_charges": [{"type": "pickup", "amount": 150}], "total_amount": weight * 12 + 150}
+
+    first = await workspace.audit("SHP-PICKUP", 150, 12.0, **extra(150))
+    second = await workspace.audit("SHP-PICKUP", 150, 12.0, **extra(150))
+    unused = await workspace.audit("SHP-NONE", 150, 12.0, **extra(150))
+    assert (first["decision"], first["issues"]) == ("auto_approve", {})
+    for held in (second, unused):
+        assert (held["decision"], set(held["issues"])) == ("flag", {"EXTRA_CHARGE_MISMATCH"})
+        assert held["risk"]["identified_overcharge"] == 150
+
+
+@pytest.mark.asyncio
+async def test_volumetric_weight_is_payable_only_from_our_volume(workspace):
+    from app.services.graph_service import get_graph_service
+    from app.db.session import AsyncSessionLocal
+
+    await workspace.shipment("SHP-BULKY", [60], volume_m3=0.6)       # 120 kg by size
+    await workspace.shipment("SHP-UNMEASURED", [60])
+    async with AsyncSessionLocal() as db:  # so the graph's own weight check runs too
+        await get_graph_service().build(db, workspace.tenant)
+
+    inflated = await workspace.audit("SHP-BULKY", 160, 12.0)
+    assert inflated["decision"] == "dispute" and "volumetric" in inflated["issues"]["WEIGHT_MISMATCH"]["message"]
+    unmeasured = await workspace.audit("SHP-UNMEASURED", 120, 12.0)
+    assert "record the shipment's volume" in unmeasured["issues"]["WEIGHT_MISMATCH"]["message"]
+
+    await workspace.shipment("SHP-BULKY-2", [60], volume_m3=0.6)
+    fair = await workspace.audit("SHP-BULKY-2", 120, 12.0)  # and the slab follows the 120 kg
+    assert (fair["decision"], fair["issues"]) == ("auto_approve", {})

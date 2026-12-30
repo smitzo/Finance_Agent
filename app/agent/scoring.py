@@ -99,7 +99,7 @@ def assess_risk(bill: dict, findings: list[dict], ambiguous: bool, policy: Scori
     total = _positive(bill.get("total_amount"))
     # Independent charged components only: RATE_MISMATCH overlaps base charge.
     components = {code: round(_positive((errors[code].get("detail") or {}).get("overcharge")), 2)
-                  for code in ("BASE_CHARGE_MISMATCH", "FSC_MISMATCH", "GST_MISMATCH") if code in errors}
+                  for code in ("BASE_CHARGE_MISMATCH", "FSC_MISMATCH", "EXTRA_CHARGE_MISMATCH", "GST_MISMATCH") if code in errors}
     if "TOTAL_INCONSISTENT" in errors:
         detail = errors["TOTAL_INCONSISTENT"].get("detail") or {}
         components["TOTAL_INCONSISTENT"] = round(_positive(detail.get("difference")), 2)

@@ -25,7 +25,7 @@ Risk is the sum of four contributions, capped at 100:
 
 Each band contributes only the points for the highest satisfied minimum. First band must be 0 → 0. Amount bands use rupees, matching the current application; multi-currency conversion is not implemented.
 
-Only positive overcharge amounts from error findings for base charge, fuel surcharge and GST are added, plus positive arithmetic excess in the invoice total. Rate discrepancies are not added again because their monetary effect overlaps the base charge. Duplicate invoices expose their entire total, without adding component discrepancies again. The amount is capped at the invoice total. Findings are deduplicated by code, with the last check authoritative.
+Only positive overcharge amounts from error findings for base charge, fuel surcharge, extra charges and GST are added, plus positive arithmetic excess in the invoice total. Rate discrepancies are not added again because their monetary effect overlaps the base charge. Duplicate invoices expose their entire total, without adding component discrepancies again. The amount is capped at the invoice total. Findings are deduplicated by code, with the last check authoritative.
 
 This is quantified evidence, not a complete calculation of recoverable loss: indirect tax/fuel effects of an excessive base, weight-only discrepancies and missing-contract exposure are not estimated. Unknown monetary exposure is null when issues or ambiguity exist but no positive amount was quantified; it is not presented as zero loss. A clean invoice has zero risk regardless of size.
 

@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dates import date_param, date_range, iso_date
+from app.api.extra_charges import AgreedCharge, Service, one_term_per_type
 from app.auth import AuthenticatedUser, current_tenant, require_manager, require_user, require_workspace_owner
 from app.config import get_settings
 from app.db.session import get_db
@@ -352,10 +353,13 @@ class ContractIn(BaseModel):
     status: Literal["active", "inactive", "expired", "suspended", "draft"] = "active"
     notes: str | None = Field(default=None, max_length=2000)
     rate_card: list[RateRow] = Field(min_length=1, max_length=200)
+    extra_charges: list[AgreedCharge] | None = Field(default=None, max_length=20)
+    volumetric_divisor: float | None = Field(default=None, ge=1000, le=20000, description="cm³ per kg")
 
     _id = field_validator("id")(classmethod(lambda cls, v: _record_id(v)))
     _eff = field_validator("effective_date")(classmethod(lambda cls, v: _iso(v, "effective_date")))
     _exp = field_validator("expiry_date")(classmethod(lambda cls, v: _iso(v, "expiry_date")))
+    _extras = field_validator("extra_charges")(classmethod(lambda cls, v: one_term_per_type(v)))
 
     @model_validator(mode="after")
     def _window(self) -> "ContractIn":
@@ -372,9 +376,12 @@ class ContractPatch(BaseModel):
     status: Literal["active", "inactive", "expired", "suspended", "draft"] | None = None
     notes: str | None = Field(default=None, max_length=2000)
     rate_card: list[RateRow] | None = Field(default=None, min_length=1, max_length=200)
+    extra_charges: list[AgreedCharge] | None = Field(default=None, max_length=20)
+    volumetric_divisor: float | None = Field(default=None, ge=1000, le=20000, description="cm³ per kg")
 
     _eff = field_validator("effective_date")(classmethod(lambda cls, v: _iso(v, "effective_date")))
     _exp = field_validator("expiry_date")(classmethod(lambda cls, v: _iso(v, "expiry_date")))
+    _extras = field_validator("extra_charges")(classmethod(lambda cls, v: one_term_per_type(v)))
 
 
 def contract_row(cc: CarrierContract, carrier_name: str | None) -> dict:
@@ -383,6 +390,7 @@ def contract_row(cc: CarrierContract, carrier_name: str | None) -> dict:
         "id": cc.id, "carrier_id": cc.carrier_id, "carrier_name": carrier_name,
         "effective_date": cc.effective_date, "expiry_date": cc.expiry_date,
         "status": cc.status or "active", "notes": cc.notes, "rate_card": cc.rate_card or [],
+        "extra_charges": cc.extra_charges or [], "volumetric_divisor": cc.volumetric_divisor,
         "is_active_today": (cc.status or "active") == "active" and cc.effective_date <= today <= cc.expiry_date,
     }
 
@@ -476,6 +484,8 @@ async def update_contract(
     changes = payload.model_dump(exclude_unset=True)
     if changes.get("carrier_id"):
         await _tenant_record(db, tenant_id, Carrier, changes["carrier_id"])
+    if payload.extra_charges:
+        changes["extra_charges"] = [term.model_dump() for term in payload.extra_charges]
     if "rate_card" in changes and payload.rate_card is not None:
         changes["rate_card"] = [row.model_dump(exclude_none=True) for row in payload.rate_card]
         try:
@@ -487,7 +497,7 @@ async def update_contract(
     if expiry < effective:
         raise HTTPException(status_code=422, detail="expiry_date must be on or after effective_date")
     for field, value in changes.items():
-        if value is not None or field == "notes":
+        if value is not None or field in {"notes", "extra_charges", "volumetric_divisor"}:
             setattr(cc, field, value)
     await db.commit()
     await refresh_graph(db, tenant_id)
@@ -542,6 +552,8 @@ class ShipmentIn(BaseModel):
     shipment_date: str
     status: ShipmentStatus = "booked"
     total_weight_kg: float = Field(gt=0)
+    volume_m3: float | None = Field(default=None, gt=0, le=10000)
+    extra_services: list[Service] | None = Field(default=None, max_length=20)
     notes: str | None = Field(default=None, max_length=2000)
     bols: list[BolIn] = Field(default_factory=list, max_length=100)
 
@@ -557,6 +569,8 @@ class ShipmentPatch(BaseModel):
     shipment_date: str | None = None
     status: ShipmentStatus | None = None
     total_weight_kg: float | None = Field(default=None, gt=0)
+    volume_m3: float | None = Field(default=None, gt=0, le=10000)
+    extra_services: list[Service] | None = Field(default=None, max_length=20)
     notes: str | None = Field(default=None, max_length=2000)
 
     _lane = field_validator("lane")(classmethod(lambda cls, v: _lane(v) if v else v))
@@ -572,7 +586,7 @@ def shipment_row(s: Shipment, carrier_name, bol_count=0, delivered=0, billed=0, 
     return {
         "id": s.id, "carrier_id": s.carrier_id, "carrier_name": carrier_name, "contract_id": s.contract_id,
         "lane": s.lane, "shipment_date": s.shipment_date, "status": s.status, "total_weight_kg": s.total_weight_kg,
-        "notes": s.notes, "bol_count": int(bol_count or 0), "delivered_weight_kg": float(delivered or 0),
+        "volume_m3": s.volume_m3, "extra_services": s.extra_services or [], "notes": s.notes, "bol_count": int(bol_count or 0), "delivered_weight_kg": float(delivered or 0),
         "billed_weight_kg": float(billed or 0), "bill_count": int(bill_count or 0),
     }
 
@@ -701,7 +715,7 @@ async def update_shipment(
     contract_id = changes["contract_id"] if "contract_id" in changes else shipment.contract_id
     await _check_shipment_refs(db, tenant_id, carrier_id, contract_id or None)
     for field, value in changes.items():
-        if value is not None or field in {"contract_id", "notes"}:
+        if value is not None or field in {"contract_id", "notes", "volume_m3", "extra_services"}:
             setattr(shipment, field, (value or None) if field == "contract_id" else value)
     await db.commit()
     await refresh_graph(db, tenant_id)

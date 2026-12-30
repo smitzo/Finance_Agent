@@ -130,6 +130,10 @@ Money is compared in rupees with an absolute tolerance (₹1 by default, accepti
 
 A lane may appear several times in a rate card, once per weight range. The slab follows the weight of the whole shipment (delivered weight once delivered, otherwise the larger of booked and delivered), because carriers price the load, not each invoice. Ranges may be given by starting weights alone. A weight no slab covers is reported as unpriced instead of being compared with a neighbouring slab. The model is asked only when several contracts still price the same lane, date and weight; asking it to pick slabs without the weight approved light-load rates on heavy loads.
 
+## Extras and size are checked against our own record
+
+An extra charge needs two facts: the contract agreed an amount, and the shipment records that the service was used. Amounts are per shipment, so a second bill cannot charge pickup again. Volumetric weight likewise uses the volume the shipper recorded, not dimensions printed on the invoice; otherwise the carrier would be both claimant and witness. Terms live on the contract, not on each rate row, because carriers quote them once for all lanes. Extra lines are JSON on the bill: they are always read with it and never queried alone.
+
 ## Idempotent workers and locked reviews
 
 Tasks carry only identifiers. A worker claims a bill with a single conditional `UPDATE` (`pending`, or `processing` under its own task ID for redelivery), so duplicate deliveries do nothing. Transient infrastructure errors return the bill to `pending` and retry with backoff; other errors mark it `failed`, visible to operators, instead of leaving it stuck in `processing`.

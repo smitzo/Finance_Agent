@@ -15,6 +15,8 @@ Policy (see docs/architecture-decisions.md):
   is not enforced.
 * Weight is compared with the BOL weight not yet claimed by earlier bills.
 * The rate slab follows the weight of the whole shipment, not of one bill.
+* Extra charges and volumetric weight count only as far as the contract and our
+  own shipment record support them, never on the carrier's word.
 """
 
 from __future__ import annotations
@@ -151,6 +153,18 @@ def shipment_weight(bill: dict, shipment: dict | None, bols: list[dict] | None) 
     if delivered and (shipment or {}).get("status") == "delivered":
         return round(delivered, 3)
     return round(max(delivered, booked), 3) or _num(bill.get("billed_weight_kg")) or 0.0
+
+
+def volumetric_weight(shipment: dict | None, contract: dict | None) -> float | None:
+    """Weight by size, when the contract charges it and we recorded the shipment's volume."""
+    volume = _num((shipment or {}).get("volume_m3"))
+    divisor = _num((contract or {}).get("volumetric_divisor"))
+    return round(volume * 1_000_000 / divisor, 2) if volume and divisor else None
+
+
+def rating_weight(bill: dict, shipment: dict | None, bols: list[dict] | None, contract: dict | None) -> float:
+    """The weight one contract prices: actual or volumetric, whichever is greater."""
+    return max(shipment_weight(bill, shipment, bols), volumetric_weight(shipment, contract) or 0.0)
 
 
 def _slab_start(row: dict) -> float:
@@ -456,6 +470,56 @@ def check_base_charge(bill: dict, rate_row: dict) -> Finding:
     )
 
 
+def extra_charges_total(bill: dict) -> float:
+    return _money(sum(_num(extra.get("amount")) or 0.0 for extra in bill.get("extra_charges") or []))
+
+
+def check_extra_charges(
+    bill: dict, contract: dict, shipment: dict | None = None, prior_extra_charges: dict[str, float] | None = None,
+) -> Finding | None:
+    """Each extra is payable up to the agreed amount per shipment, across all its bills.
+
+    Unless the contract says it always applies, the shipment must record that the
+    service was used. Returns None when the bill has no extra charges.
+    """
+    billed: dict[str, float] = {}
+    for extra in bill.get("extra_charges") or []:
+        billed[extra["type"]] = _money(billed.get(extra["type"], 0.0) + (_num(extra.get("amount")) or 0.0))
+    if not billed:
+        return None
+
+    terms = {term["type"]: term for term in contract.get("extra_charges") or []}
+    used = (shipment or {}).get("extra_services") or []
+    problems, overcharge = [], 0.0
+    for kind, amount in billed.items():
+        term, already = terms.get(kind), _money((prior_extra_charges or {}).get(kind, 0.0))
+        agreed = _num(term.get("amount")) or 0.0 if term else 0.0
+        if term is None:
+            payable, reason = 0.0, "not agreed in the contract"
+        elif not term.get("always") and kind not in used:
+            payable, reason = 0.0, "agreed, but the shipment does not record this service"
+        else:
+            payable = max(0.0, agreed - already)
+            reason = f"above the agreed ₹{agreed:g} per shipment" + (f" (₹{already:g} already billed)" if already else "")
+        excess = _money(amount - payable)
+        if excess > settings.charge_abs_tolerance:
+            overcharge += excess
+            problems.append(f"{kind} ₹{amount:g} is {reason}")
+    if problems:
+        return Finding(
+            code="EXTRA_CHARGE_MISMATCH",
+            severity="error",
+            message=f"Extra charges: {'; '.join(problems)}",
+            detail={"billed": billed, "agreed": {k: t.get("amount") for k, t in terms.items()},
+                    "services_recorded": used, "overcharge": _money(overcharge)},
+        )
+    return Finding(
+        code="EXTRA_CHARGES_MATCH",
+        severity="ok",
+        message=f"Extra charges match the contract: {', '.join(f'{k} ₹{v:g}' for k, v in billed.items())}",
+    )
+
+
 def _gst_rate_ended_on(rate: float | None, bill_date: date | None) -> date | None:
     """The day a GST rate ended, if it no longer applied on the bill date (today's rates when undated)."""
     ended = ENDED_GST_RATES_PERCENT.get(rate) if rate is not None else None
@@ -464,7 +528,7 @@ def _gst_rate_ended_on(rate: float | None, bill_date: date | None) -> date | Non
 
 def check_gst(bill: dict, rate_row: dict | None) -> Finding:
     """Validate GST against the contracted rate or the GTA/courier rates in force on the bill date."""
-    taxable = (_num(bill.get("base_charge")) or 0.0) + (_num(bill.get("fuel_surcharge")) or 0.0)
+    taxable = (_num(bill.get("base_charge")) or 0.0) + (_num(bill.get("fuel_surcharge")) or 0.0) + extra_charges_total(bill)
     gst = _num(bill.get("gst_amount")) or 0.0
     if gst == 0:
         return Finding(
@@ -549,6 +613,7 @@ def check_weight_vs_bol(
     prior_billed_weight: float = 0,
     prior_bill_ids: list[str] | None = None,
     booked_weight: float | None = None,
+    volumetric: float | None = None,
 ) -> Finding:
     """
     Check billed weight against BOL weight not yet claimed by earlier bills.
@@ -556,11 +621,29 @@ def check_weight_vs_bol(
     A bill may claim the remaining delivered weight or exactly one BOL (per-drop
     billing). Billing more than the unclaimed weight is over-billing. Without a
     BOL the booked weight still shows whether the shipment was billed before.
+    ``volumetric`` is the shipment's agreed weight by size: it may be billed
+    instead when it is greater.
     """
+    finding = _check_weight(bill, bols, prior_billed_weight, prior_bill_ids, booked_weight)
+    delivered = sum(_num(b.get("actual_weight_kg")) or 0.0 for b in bols)
+    if finding.severity == "error" and volumetric and volumetric > delivered:
+        return _check_weight(bill, bols, prior_billed_weight, prior_bill_ids, booked_weight, volumetric)
+    return finding
+
+
+def _check_weight(
+    bill: dict,
+    bols: list[dict],
+    prior_billed_weight: float,
+    prior_bill_ids: list[str] | None,
+    booked_weight: float | None,
+    volumetric: float | None = None,
+) -> Finding:
     billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
     prior_billed_weight = round(prior_billed_weight or 0.0, 3)
     bol_weights = [_num(b.get("actual_weight_kg")) or 0.0 for b in bols]
-    bol_total = round(sum(bol_weights), 3)
+    bol_total = round(volumetric or sum(bol_weights), 3)
+    basis, source = ("volumetric", "volumetric") if volumetric else ("delivered", "BOL")
 
     if not bols:
         if booked_weight and _claimed_twice(billed_weight, max(0.0, booked_weight - prior_billed_weight), prior_billed_weight):
@@ -569,7 +652,7 @@ def check_weight_vs_bol(
 
     remaining = round(max(0.0, bol_total - prior_billed_weight), 3)
     if _claimed_twice(billed_weight, remaining, prior_billed_weight):
-        return _already_billed(billed_weight, bol_total, "delivered", prior_billed_weight, prior_bill_ids)
+        return _already_billed(billed_weight, bol_total, basis, prior_billed_weight, prior_bill_ids)
 
     tolerance = _weight_tolerance(bol_total)
     detail = {
@@ -584,7 +667,7 @@ def check_weight_vs_bol(
         return Finding(
             code="WEIGHT_MATCH",
             severity="ok",
-            message=f"Billed {billed_weight}kg matches unbilled BOL weight {remaining}kg (BOL total {bol_total}kg, prior billed {prior_billed_weight}kg)",
+            message=f"Billed {billed_weight}kg matches unbilled {source} weight {remaining}kg ({source} total {bol_total}kg, prior billed {prior_billed_weight}kg)",
             detail=detail,
         )
 
@@ -592,7 +675,7 @@ def check_weight_vs_bol(
         return Finding(
             code="WEIGHT_MISMATCH",
             severity="error",
-            message=f"Billed {billed_weight}kg exceeds unbilled BOL weight {remaining}kg by {round(over, 2)}kg (BOL total {bol_total}kg, prior billed {prior_billed_weight}kg)",
+            message=f"Billed {billed_weight}kg exceeds unbilled {source} weight {remaining}kg by {round(over, 2)}kg ({source} total {bol_total}kg, prior billed {prior_billed_weight}kg)",
             detail={**detail, "over_by": round(over, 2)},
         )
 
@@ -607,7 +690,7 @@ def check_weight_vs_bol(
     return Finding(
         code="WEIGHT_MISMATCH",
         severity="warn",
-        message=f"Billed {billed_weight}kg is below unbilled BOL weight {remaining}kg and matches no single delivery",
+        message=f"Billed {billed_weight}kg is below unbilled {source} weight {remaining}kg and matches no single delivery",
         detail={**detail, "over_by": round(over, 2)},
     )
 
@@ -643,12 +726,13 @@ def check_uom_mismatch(bill: dict, rate_row: dict) -> Finding:
 
 
 def check_total_amount(bill: dict) -> Finding:
-    """Verify total = base + fsc + gst to the rupee."""
+    """Verify total = base + fuel + extra charges + GST to the rupee."""
     base = _num(bill.get("base_charge")) or 0.0
     fsc = _num(bill.get("fuel_surcharge")) or 0.0
     gst = _num(bill.get("gst_amount")) or 0.0
     total = _num(bill.get("total_amount")) or 0.0
-    expected = _money(base + fsc + gst)
+    extras = extra_charges_total(bill)
+    expected = _money(base + fsc + extras + gst)
     if abs(total - expected) <= settings.total_abs_tolerance:
         return Finding(
             code="TOTAL_CONSISTENT",
@@ -658,7 +742,7 @@ def check_total_amount(bill: dict) -> Finding:
     return Finding(
         code="TOTAL_INCONSISTENT",
         severity="error",
-        message=f"Total ₹{total} ≠ base+fsc+gst = ₹{expected} (difference ₹{_money(total - expected)})",
+        message=f"Total ₹{total} ≠ base+fsc{'+extras' if extras else ''}+gst = ₹{expected} (difference ₹{_money(total - expected)})",
         detail={"total": total, "expected": expected, "difference": _money(total - expected)},
     )
 

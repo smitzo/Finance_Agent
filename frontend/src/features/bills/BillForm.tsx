@@ -1,11 +1,14 @@
-import { Calculator, Info } from "lucide-react";
+import { Calculator, Info, Plus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Input, NumberInput, Select } from "../../components/ui/Input";
 import { api } from "../../lib/api";
+import { EXTRA_LABELS, extraTotal, payableExtras } from "../../lib/extraCharges";
 import { formatCurrency, formatNumber, todayIso } from "../../lib/format";
 import { pickRateRow, slabWeight, weightRange } from "../../lib/rates";
-import type { BillInput, Carrier, Contract, RateRow, Shipment } from "../../types";
+import type { BillInput, Carrier, Contract, ExtraCharge, RateRow, Shipment } from "../../types";
+
+type ExtraDraft = { type: ExtraCharge["type"]; amount: number | null };
 
 export type BillFormState = {
   carrier_id: string;
@@ -19,6 +22,7 @@ export type BillFormState = {
   rate_per_kg: number | null;
   base_charge: number | null;
   fuel_surcharge: number | null;
+  extra_charges: ExtraDraft[];
   gst_amount: number | null;
   total_amount: number | null;
 };
@@ -35,6 +39,7 @@ export const emptyBillForm = (): BillFormState => ({
   rate_per_kg: null,
   base_charge: null,
   fuel_surcharge: null,
+  extra_charges: [],
   gst_amount: null,
   total_amount: null,
 });
@@ -52,6 +57,7 @@ export function billFormFrom(bill: Partial<BillInput> & { billing_unit?: string 
     rate_per_kg: bill.rate_per_kg ?? null,
     base_charge: bill.base_charge ?? null,
     fuel_surcharge: bill.fuel_surcharge ?? null,
+    extra_charges: bill.extra_charges ?? [],
     gst_amount: bill.gst_amount ?? null,
     total_amount: bill.total_amount ?? null,
   };
@@ -69,6 +75,7 @@ export function validateBillForm(form: BillFormState): BillFormErrors {
   if (form.billing_unit === "kg" && (!form.rate_per_kg || form.rate_per_kg <= 0)) errors.rate_per_kg = "Per-kg bills need a rate.";
   if (form.base_charge == null || form.base_charge < 0) errors.base_charge = "Required.";
   if (form.fuel_surcharge == null || form.fuel_surcharge < 0) errors.fuel_surcharge = "Required (0 if none).";
+  if (form.extra_charges.some((extra) => !extra.amount || extra.amount <= 0)) errors.extra_charges = "Give each extra charge an amount, or remove it.";
   if (form.gst_amount == null || form.gst_amount < 0) errors.gst_amount = "Required (0 under reverse charge).";
   if (!form.total_amount || form.total_amount <= 0) errors.total_amount = "Total must be above zero.";
   return errors;
@@ -87,6 +94,7 @@ export function toBillInput(form: BillFormState): BillInput {
     rate_per_kg: form.billing_unit === "FTL" ? form.rate_per_kg || null : form.rate_per_kg,
     base_charge: form.base_charge ?? 0,
     fuel_surcharge: form.fuel_surcharge ?? 0,
+    extra_charges: form.extra_charges.map(({ type, amount }) => ({ type, amount: amount ?? 0 })),
     gst_amount: form.gst_amount ?? 0,
     total_amount: form.total_amount ?? 0,
   };
@@ -134,7 +142,7 @@ export function BillForm({ value, onChange, errors = {}, lockIdentity = false }:
   const rateRow: RateRow | null = useMemo(
     () => pickRateRow(
       contract?.rate_card.filter((row) => row.lane === (value.lane || shipment?.lane)) ?? [],
-      slabWeight(shipment, value.billed_weight_kg),
+      slabWeight(shipment, contract, value.billed_weight_kg),
     ),
     [contract, value.lane, value.billed_weight_kg, shipment],
   );
@@ -188,11 +196,15 @@ export function BillForm({ value, onChange, errors = {}, lockIdentity = false }:
     }
     const baseValue = round(base ?? 0);
     const fsc = fscPercent != null ? round((baseValue * fscPercent) / 100) : value.fuel_surcharge ?? 0;
-    const gst = round(((baseValue + fsc) * gstPercent) / 100);
-    onChange({ ...value, rate_per_kg: rate, base_charge: baseValue, fuel_surcharge: fsc, gst_amount: gst, total_amount: baseValue + fsc + gst });
+    const extras = value.extra_charges.length ? value.extra_charges : payableExtras(contract, shipment);
+    const beforeGst = baseValue + fsc + extraTotal(extras);
+    const gst = round((beforeGst * gstPercent) / 100);
+    onChange({ ...value, rate_per_kg: rate, base_charge: baseValue, fuel_surcharge: fsc, extra_charges: extras, gst_amount: gst, total_amount: beforeGst + gst });
   }
 
-  const componentSum = (value.base_charge ?? 0) + (value.fuel_surcharge ?? 0) + (value.gst_amount ?? 0);
+  const componentSum = (value.base_charge ?? 0) + (value.fuel_surcharge ?? 0) + extraTotal(value.extra_charges) + (value.gst_amount ?? 0);
+  const setExtra = (index: number, patch: Partial<ExtraDraft>) =>
+    set("extra_charges", value.extra_charges.map((extra, i) => (i === index ? { ...extra, ...patch } : extra)));
   const totalGap = value.total_amount != null ? value.total_amount - componentSum : 0;
 
   return (
@@ -247,13 +259,29 @@ export function BillForm({ value, onChange, errors = {}, lockIdentity = false }:
           <NumberInput label="Fuel surcharge (₹)" required min="0" step="0.01" value={value.fuel_surcharge} onValueChange={(next) => set("fuel_surcharge", next)} error={errors.fuel_surcharge} />
           <NumberInput label="GST (₹)" required min="0" step="0.01" value={value.gst_amount} onValueChange={(next) => set("gst_amount", next)} error={errors.gst_amount} />
         </div>
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-slate-500 dark:text-zinc-400">Pickup, loading, detention or other extra lines, before GST.</p>
+            <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => set("extra_charges", [...value.extra_charges, { type: "pickup", amount: null }])}>Add extra charge</Button>
+          </div>
+          {value.extra_charges.map((extra, index) => (
+            <div key={index} className="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
+              <Select label="Extra charge" value={extra.type} onChange={(event) => setExtra(index, { type: event.target.value as ExtraDraft["type"] })}>
+                {Object.entries(EXTRA_LABELS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+              </Select>
+              <NumberInput label="Amount (₹)" required min="0" step="0.01" value={extra.amount} onValueChange={(amount) => setExtra(index, { amount })} />
+              <Button size="icon" variant="ghost" aria-label={`Remove ${EXTRA_LABELS[extra.type]} charge`} onClick={() => set("extra_charges", value.extra_charges.filter((_, i) => i !== index))}><X className="h-4 w-4" /></Button>
+            </div>
+          ))}
+          {errors.extra_charges ? <p className="text-xs text-rose-600 dark:text-rose-300">{errors.extra_charges}</p> : null}
+        </div>
         <div className="grid items-end gap-4 sm:grid-cols-[1fr_auto]">
           <NumberInput label="Invoice total (₹)" required min="0" step="0.01" value={value.total_amount} onValueChange={(next) => set("total_amount", next)} error={errors.total_amount} />
           <Button size="md" variant="ghost" onClick={() => set("total_amount", round(componentSum * 100) / 100)}>Use sum of charges</Button>
         </div>
         {value.total_amount != null && Math.abs(totalGap) > 1 ? (
           <p className="text-xs text-amber-700 dark:text-amber-300">
-            Total differs from base + fuel + GST ({formatCurrency(componentSum, true)}) by {formatCurrency(totalGap, true)}. The audit will flag this unless it matches what the carrier billed.
+            Total differs from the charges above plus GST ({formatCurrency(componentSum, true)}) by {formatCurrency(totalGap, true)}. The audit will flag this unless it matches what the carrier billed.
           </p>
         ) : null}
       </fieldset>

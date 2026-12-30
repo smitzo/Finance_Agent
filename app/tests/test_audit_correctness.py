@@ -245,8 +245,8 @@ async def test_unknown_contract_id_from_model_falls_back(monkeypatch):
     monkeypatch.setattr(llm_service, "_get_llm_client",
                         lambda: ("openai", _fake_client('{"chosen_contract_id": "NOPE", "reasoning": "x"}', [])))
     chosen, note = await llm_service.resolve_ambiguous_contract(
-        {"bill_date": "2025-06-10"}, [_contract("STD", 12.5), _contract("EXP", 15.62)])
-    assert chosen["id"] == "STD" and "lowest" in note
+        {"bill_date": "2025-06-10"}, [_contract("STD", 12.5), {**_contract("EXP", 15.62), "notes": "Express"}])
+    assert chosen["id"] == "STD" and "could not identify" in note
 
 
 @pytest.mark.asyncio
@@ -256,7 +256,8 @@ async def test_contract_prompt_does_not_reveal_billed_rate(monkeypatch):
     monkeypatch.setattr(llm_service, "_get_llm_client",
                         lambda: ("openai", _fake_client('{"chosen_contract_id": "EXP", "reasoning": "48h SLA"}', seen)))
     await llm_service.resolve_ambiguous_contract(
-        {"bill_date": "2025-06-10", "rate_per_kg": 15.62}, [_contract("STD", 12.5), _contract("EXP", 15.62)])
+        {"bill_date": "2025-06-10", "rate_per_kg": 15.62},
+        [_contract("STD", 12.5), {**_contract("EXP", 15.62), "notes": "Express"}])
     prompt = seen[0]["messages"][0]["content"]
     assert "15.62" not in prompt and "rate_per_kg" not in prompt
     assert seen[0]["response_format"] == {"type": "json_object"}

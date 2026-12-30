@@ -170,6 +170,8 @@ class CarrierContract(Base):
     status = Column(String(20), default="active")
     notes = Column(Text)
     rate_card = Column(JSON, nullable=False)
+    extra_charges = Column(JSON(none_as_null=True), nullable=True)   # [{type, amount, always}]
+    volumetric_divisor = Column(Float, nullable=True)                # cm³ per kg
 
 
 class Shipment(Base):
@@ -191,6 +193,8 @@ class Shipment(Base):
     shipment_date = Column(String(20))
     status = Column(String(30))
     total_weight_kg = Column(Float)
+    volume_m3 = Column(Float, nullable=True)
+    extra_services = Column(JSON(none_as_null=True), nullable=True)  # types of extra charge that were used
     notes = Column(Text)
 
 
@@ -254,6 +258,7 @@ class FreightBill(Base):
     billing_unit = Column(String(20), default="kg")
     base_charge = Column(Numeric(14, 2, asdecimal=False))
     fuel_surcharge = Column(Numeric(14, 2, asdecimal=False))
+    extra_charges = Column(JSON(none_as_null=True), nullable=True)   # [{type, amount}] before GST
     gst_amount = Column(Numeric(14, 2, asdecimal=False))
     total_amount = Column(Numeric(14, 2, asdecimal=False))
     approved_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)

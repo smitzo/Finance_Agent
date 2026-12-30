@@ -18,12 +18,14 @@
 | Shipment names its contract | That contract is used; no ambiguity penalty | `resolve_ambiguity` |
 | Rate changes with weight | The lane's slab covering the whole shipment's weight applies, also to part deliveries | `pick_rate_row` |
 | No slab covers the weight | Error; nothing else on the rate card is compared | `rate_missing_for_weight` |
-| Multiple active contracts | Filter by date and weight slab, then model or lowest-rate fallback; penalty only if still ambiguous | `resolve_ambiguity` |
+| Multiple active contracts | Filter by date and weight slab, then model or lowest-rate fallback (lowest rate without the model when only the price differs); penalty only if still ambiguous | `resolve_ambiguity` |
 | Billed rate above contract | Error (any overcharge beyond `RATE_OVERCHARGE_TOLERANCE_PCT`, 0.25% by default) | `check_rate` |
 | Billed rate below contract | Warning | `check_rate` |
 | GST not at the contracted rate or a rate in force on the bill date | Error when overcharged; reverse charge and unverifiable cases are noted | `check_gst` |
 | Contract GST rate has ended (12% from 22 Sep 2025) | Not enforced; a valid 5% or 18% bill gives a warning to update the contract | `check_gst` |
 | Full-truckload contract | Base charge = rate per truck × trucks needed | `expected_base_charge` |
+| Extra charge (pickup, loading, detention, ...) | Payable up to the agreed amount per shipment, across all its bills, and only when the shipment records the service unless the contract says it always applies | `check_extra_charges` |
+| Billed by size | Accepted up to volume / contract divisor, using the volume on the shipment record; a volume claimed on the bill does not count | `volumetric_weight` |
 | Minimum charge | Expected base is max(weight x rate, minimum) | `check_base_charge` |
 | Revised surcharge | Select revised percentage on/after revision date | `check_fuel_surcharge` |
 | FTL contract with kg bill | Use alternate kg rate when present; otherwise warn | `check_uom_mismatch` |
@@ -59,6 +61,7 @@
 These are current limitations, not implemented safeguards:
 
 - Bill dates are normalized to ISO at intake and master-data dates are validated by the API, but rows loaded directly into the database are trusted.
+- Detention per day, and extra charges that carry no GST or a different rate, are not modelled: one amount per shipment, taxed with the freight.
 - Currency is implicit; cross-currency invoices and exchange-rate evidence are not modelled.
 - GST is checked against the contracted rate or the rates in force on the bill date, not derived from place of supply, HSN/SAC or IGST/CGST split.
 - Negative values are blocked on API intake, but seed/database paths rely on trusted data.

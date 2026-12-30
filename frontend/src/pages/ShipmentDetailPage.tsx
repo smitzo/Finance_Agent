@@ -14,6 +14,7 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatNumber, humanize } from "../lib/format";
+import { EXTRA_LABELS } from "../lib/extraCharges";
 import { href, navigate } from "../lib/router";
 import { useAsync } from "../lib/useAsync";
 import type { Bol, Carrier } from "../types";
@@ -162,6 +163,8 @@ export function ShipmentDetailPage({ shipmentId }: { shipmentId: string }) {
                   ["Contract", shipment.contract_id ? <a key="c" href={href("contracts", { q: shipment.contract_id })} className="text-emerald-700 hover:underline dark:text-accent">{shipment.contract_id}</a> : "Not linked"],
                   ["Lane", shipment.lane],
                   ["Shipped", formatDate(shipment.shipment_date)],
+                  ["Volume", shipment.volume_m3 ? `${shipment.volume_m3} m³` : "Not recorded"],
+                  ["Extra services used", shipment.extra_services?.map((type) => EXTRA_LABELS[type]).join(", ") || "None"],
                   ["Notes", shipment.notes ?? "—"],
                 ]}
               />

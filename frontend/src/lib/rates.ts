@@ -1,12 +1,22 @@
-import type { RateRow, Shipment } from "../types";
+import type { Contract, RateRow, Shipment } from "../types";
 
 /** Slabs written in whole kilos ("0-99", "100-249") leave fractions between them. */
 const SLAB_GAP_KG = 1;
 
 const startOf = (row: RateRow) => row.min_weight_kg ?? 0;
 
+/** Weight by size, when the contract charges it and the shipment's volume is recorded. */
+export function volumetricWeight(shipment: Shipment | null, contract: Contract | null): number {
+  if (!shipment?.volume_m3 || !contract?.volumetric_divisor) return 0;
+  return Math.round((shipment.volume_m3 * 1e8) / contract.volumetric_divisor) / 100;
+}
+
 /** The weight that decides the slab: the whole shipment, or the bill when no shipment is known. Mirrors the audit. */
-export function slabWeight(shipment: Shipment | null, billedWeight: number | null): number {
+export function slabWeight(shipment: Shipment | null, contract: Contract | null, billedWeight: number | null): number {
+  return Math.max(actualWeight(shipment, billedWeight), volumetricWeight(shipment, contract));
+}
+
+function actualWeight(shipment: Shipment | null, billedWeight: number | null): number {
   const delivered = shipment?.delivered_weight_kg ?? 0;
   if (delivered && shipment?.status === "delivered") return delivered;
   return Math.max(delivered, shipment?.total_weight_kg ?? 0) || billedWeight || 0;

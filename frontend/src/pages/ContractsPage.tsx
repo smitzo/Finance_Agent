@@ -15,7 +15,8 @@ import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate } from "../lib/format";
 import { slabProblem, weightRange } from "../lib/rates";
-import type { Carrier, Contract, ContractInput, RateRow } from "../types";
+import { EXTRA_LABELS, EXTRA_SERVICES } from "../lib/extraCharges";
+import type { AgreedCharge, Carrier, Contract, ContractInput, RateRow } from "../types";
 
 
 function emptyRow(): RateRow {
@@ -170,6 +171,11 @@ export function ContractsPage({ params }: { params: URLSearchParams }) {
   );
 }
 
+type AgreedDraft = Omit<AgreedCharge, "amount"> & { amount: number | null };
+type ContractForm = Omit<ContractInput, "extra_charges"> & { extra_charges: AgreedDraft[] };
+
+const extrasOf = (contract: Contract): AgreedDraft[] => (contract.extra_charges ?? []).map((term) => ({ ...term }));
+
 type DrawerProps = {
   contract: Contract | "new" | null;
   copyFrom: Contract | null;
@@ -182,7 +188,7 @@ type DrawerProps = {
 
 function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly, onClose, onSaved }: DrawerProps) {
   const { showToast } = useToast();
-  const [form, setForm] = useState<ContractInput>({ carrier_id: "", effective_date: "", expiry_date: "", status: "active", notes: "", rate_card: [emptyRow()] });
+  const [form, setForm] = useState<ContractForm>({ carrier_id: "", effective_date: "", expiry_date: "", status: "active", notes: "", rate_card: [emptyRow()], extra_charges: [], volumetric_divisor: null });
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const isNew = contract === "new";
@@ -198,10 +204,12 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
         expiry_date: "",
         status: "active",
         notes: source ? `Renewal of ${source.id}` : "",
+        extra_charges: source ? extrasOf(source) : [],
+        volumetric_divisor: source?.volumetric_divisor ?? null,
         rate_card: source ? source.rate_card.map((row) => ({ ...row })) : [emptyRow()],
       });
     } else if (contract) {
-      setForm({ carrier_id: contract.carrier_id, effective_date: contract.effective_date, expiry_date: contract.expiry_date, status: contract.status, notes: contract.notes ?? "", rate_card: contract.rate_card.map((row) => ({ ...row })) });
+      setForm({ carrier_id: contract.carrier_id, effective_date: contract.effective_date, expiry_date: contract.expiry_date, status: contract.status, notes: contract.notes ?? "", rate_card: contract.rate_card.map((row) => ({ ...row })), extra_charges: extrasOf(contract), volumetric_divisor: contract.volumetric_divisor ?? null });
     }
   }, [contract, copyFrom, defaultCarrier]);
 
@@ -221,7 +229,14 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
     return errors;
   });
   const slabError = slabProblem(form.rate_card);
+  const setExtra = (index: number, patch: Partial<AgreedDraft>) =>
+    setForm((current) => ({ ...current, extra_charges: current.extra_charges.map((term, i) => (i === index ? { ...term, ...patch } : term)) }));
+  const unusedExtra = EXTRA_SERVICES.find((type) => !form.extra_charges.some((term) => term.type === type));
+
   const errors = {
+    extra_charges: form.extra_charges.some((term) => !term.amount || term.amount <= 0) ? "Give each extra charge an amount."
+      : new Set(form.extra_charges.map((term) => term.type)).size !== form.extra_charges.length ? "List each extra charge once." : null,
+    volumetric_divisor: form.volumetric_divisor != null && (form.volumetric_divisor < 1000 || form.volumetric_divisor > 20000) ? "Usually 4000 to 6000." : null,
     carrier_id: !form.carrier_id ? "Choose a carrier." : null,
     effective_date: !form.effective_date ? "Required." : null,
     expiry_date: !form.expiry_date ? "Required." : form.effective_date && form.expiry_date < form.effective_date ? "Must be after the start date." : null,
@@ -237,6 +252,8 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
       ...form,
       id: isNew && form.id?.trim() ? form.id.trim().toUpperCase() : undefined,
       notes: form.notes?.trim() || null,
+      extra_charges: form.extra_charges.map((term) => ({ type: term.type, amount: term.amount ?? 0, always: Boolean(term.always) })),
+      volumetric_divisor: form.volumetric_divisor ?? null,
       rate_card: form.rate_card.map((row) => {
         const base: RateRow = {
           lane: row.lane.trim().toUpperCase(),
@@ -350,6 +367,32 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold">Extra charges and size</h3>
+              {touched && errors.extra_charges ? <p className="text-xs text-rose-600 dark:text-rose-300">{errors.extra_charges}</p> : <p className="text-xs text-slate-500 dark:text-zinc-400">The most the carrier may add per shipment. Anything not listed is treated as an overcharge.</p>}
+            </div>
+            {!readOnly && unusedExtra ? <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setForm({ ...form, extra_charges: [...form.extra_charges, { type: unusedExtra, amount: null, always: false }] })}>Add extra charge</Button> : null}
+          </div>
+          <div className="grid gap-3">
+            {form.extra_charges.map((term, index) => (
+              <div key={index} className="grid items-end gap-3 rounded-xl border border-slate-200 p-3 dark:border-white/10 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                <Select label="Extra charge" value={term.type} onChange={(event) => setExtra(index, { type: event.target.value as AgreedDraft["type"] })}>
+                  {EXTRA_SERVICES.map((type) => <option key={type} value={type}>{EXTRA_LABELS[type]}</option>)}
+                </Select>
+                <NumberInput label="Up to, per shipment (₹)" required min="0" step="0.01" value={term.amount} onValueChange={(amount) => setExtra(index, { amount })} />
+                <Select label="Payable" value={term.always ? "always" : "used"} onChange={(event) => setExtra(index, { always: event.target.value === "always" })}>
+                  <option value="used">When the shipment used it</option>
+                  <option value="always">On every shipment</option>
+                </Select>
+                {!readOnly ? <Button size="icon" variant="ghost" aria-label={`Remove ${EXTRA_LABELS[term.type]} charge`} onClick={() => setForm({ ...form, extra_charges: form.extra_charges.filter((_, i) => i !== index) })}><X className="h-4 w-4" /></Button> : null}
+              </div>
+            ))}
+            <NumberInput label="Volumetric divisor (cm³ per kg)" min="1000" max="20000" value={form.volumetric_divisor} onValueChange={(value) => setForm({ ...form, volumetric_divisor: value })} error={touched ? errors.volumetric_divisor : null} hint="Fill in if bulky loads are charged by size, often 5000. Blank to charge actual weight only." wrapperClassName="sm:max-w-md" />
           </div>
         </div>
       </fieldset>

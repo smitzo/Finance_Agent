@@ -89,6 +89,10 @@ curl -H "Authorization: Bearer $TOKEN" -X POST http://localhost:8000/freight-bil
 
 `CAR001` and `SHP-2025-002` come from the seed data; use records from your own workspace. The response is `202 Accepted`. Keep the returned `X-Correlation-ID` to trace the bill across API and worker logs.
 
+Extra lines before GST go in `extra_charges`, for example `[{"type": "pickup", "amount": 150}]`, and count towards `total_amount`. Types: `pickup`, `delivery`, `loading`, `unloading`, `docket`, `detention`, `toll`, `insurance`, `other`.
+
+Contracts state what is payable: `extra_charges` with an `amount` per shipment and `always`, `volumetric_divisor` in cm³ per kg, and one `rate_card` row per weight slab (`min_weight_kg`, `max_weight_kg`). Shipments record what happened: `extra_services` and `volume_m3`.
+
 ### Submit a review
 
 ```bash

@@ -15,6 +15,7 @@ import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
 import { formatDate, formatNumber, humanize } from "../lib/format";
 import { href, navigate } from "../lib/router";
+import { EXTRA_LABELS, EXTRA_SERVICES } from "../lib/extraCharges";
 import type { BolInput, Carrier, Contract, Shipment, ShipmentInput } from "../types";
 
 export const SHIPMENT_STATUSES = ["booked", "in_transit", "delivered", "partially_delivered", "cancelled"];
@@ -130,10 +131,10 @@ export function ShipmentDrawer({ open, shipment, carriers, defaultCarrier = "", 
     if (!open) return;
     setTouched(false);
     if (shipment) {
-      setForm({ carrier_id: shipment.carrier_id, contract_id: shipment.contract_id ?? "", lane: shipment.lane, shipment_date: shipment.shipment_date ?? "", status: shipment.status ?? "booked", total_weight_kg: shipment.total_weight_kg, notes: shipment.notes ?? "" });
+      setForm({ carrier_id: shipment.carrier_id, contract_id: shipment.contract_id ?? "", lane: shipment.lane, shipment_date: shipment.shipment_date ?? "", status: shipment.status ?? "booked", total_weight_kg: shipment.total_weight_kg, volume_m3: shipment.volume_m3 ?? null, extra_services: shipment.extra_services ?? [], notes: shipment.notes ?? "" });
       setBols([]);
     } else {
-      setForm({ id: "", carrier_id: defaultCarrier, contract_id: "", lane: "", shipment_date: "", status: "delivered", total_weight_kg: null, notes: "" });
+      setForm({ id: "", carrier_id: defaultCarrier, contract_id: "", lane: "", shipment_date: "", status: "delivered", total_weight_kg: null, volume_m3: null, extra_services: [], notes: "" });
       setBols([{ id: "", delivery_date: "", actual_weight_kg: null }]);
     }
   }, [open, shipment, defaultCarrier]);
@@ -168,6 +169,8 @@ export function ShipmentDrawer({ open, shipment, carriers, defaultCarrier = "", 
       shipment_date: form.shipment_date,
       status: form.status,
       total_weight_kg: form.total_weight_kg!,
+      volume_m3: form.volume_m3 || null,
+      extra_services: form.extra_services ?? [],
       notes: form.notes?.trim() || null,
     };
     try {
@@ -221,6 +224,24 @@ export function ShipmentDrawer({ open, shipment, carriers, defaultCarrier = "", 
             {SHIPMENT_STATUSES.map((item) => <option key={item} value={item}>{humanize(item)}</option>)}
           </Select>
           <NumberInput label="Booked weight (kg)" required min="0" value={form.total_weight_kg} onValueChange={(value) => setForm({ ...form, total_weight_kg: value })} error={touched ? errors.total_weight_kg : null} />
+          <NumberInput label="Volume (m³)" min="0" step="any" value={form.volume_m3} onValueChange={(value) => setForm({ ...form, volume_m3: value })} hint="Needed only when the contract charges by size." />
+          <fieldset className="sm:col-span-2">
+            <legend className="text-xs font-semibold text-slate-700 dark:text-zinc-200">Extra services used</legend>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-zinc-400">The audit pays agreed extras only for the services ticked here.</p>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {EXTRA_SERVICES.map((type) => (
+                <label key={type} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-emerald-600"
+                    checked={form.extra_services?.includes(type) ?? false}
+                    onChange={(event) => setForm({ ...form, extra_services: event.target.checked ? [...(form.extra_services ?? []), type] : form.extra_services?.filter((item) => item !== type) })}
+                  />
+                  {EXTRA_LABELS[type]}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <Textarea label="Notes" rows={2} value={form.notes ?? ""} onChange={(event) => setForm({ ...form, notes: event.target.value })} wrapperClassName="sm:col-span-2" />
         </div>
 
