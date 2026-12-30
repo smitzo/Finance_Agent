@@ -12,7 +12,7 @@
 | Missing carrier ID, name differs only in formatting | Deterministic match | `match_carrier_exactly` |
 | Missing carrier ID with similar name | Bounded fuzzy normalization | LLM service |
 | Unparseable bill date | Hard error; contract checks cannot run | `check_bill_date` |
-| Explicit unknown carrier ID | Deterministic error; skip ambiguity work | `check_carrier_known` |
+| Carrier with no record, by ID or printed name | Error; a person decides, however many other checks fail for want of a record. A duplicate is still rejected and overbilled weight still disputed | `check_carrier_known`, `route_decision` |
 | Bill from a carrier other than the shipment's | Error; a person decides, since subcontracting can be legitimate | `check_shipment_carrier` |
 | No contract for carrier/lane | Error finding | `check_contract_active(None, ...)` |
 | Expired/future contract | Error finding | ISO-date comparisons |

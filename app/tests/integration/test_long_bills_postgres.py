@@ -230,3 +230,28 @@ async def test_a_bill_with_nothing_to_split_cannot_be_part_paid(ws):
     held = await ws.audit(await ws.bill([line(None) | {"lane": "DEL-CCU"}]))
     refused = await ws.call("POST", f"/review/{held['id']}", 409, json={"reviewer_decision": "approve_payable"})
     assert "no part to pay" in refused["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_bill_from_a_carrier_with_no_record_waits_for_a_person(ws):
+    new = {"carrier_id": None, "carrier_name": "Zenith Hill Movers"}
+    single = await ws.audit(await ws.bill([line("S1")], **new))
+    several = await ws.audit(await ws.bill([line("S2"), line(None, 400)], **new))
+    for bill in (single, several):
+        assert (bill["status"], bill["decision"], bill["payable_amount"]) == ("awaiting_review", "flag", 0)
+        assert "UNKNOWN_CARRIER" in {issue["code"] for issue in bill["issues"]}
+        assert {item["outcome"] for item in bill["lines"]} == {"cannot_verify"}
+
+    # Billing more than was delivered is wrong whoever the carrier is.
+    await ws.shipment("S3")
+    assert (await ws.audit(await ws.bill([line("S3", 1500)], **new)))["status"] == "disputed"
+
+    assert (await ws.review(several["id"], "reject"))["status"] == "rejected"
+    # Once the carrier, its rates and the trip are on record, the waiting bill passes on its own.
+    await ws.call("POST", "/carriers", 201, json={"id": "ZHM", "name": "Zenith Hill Movers", "carrier_code": "ZHM"})
+    await ws.call("POST", "/contracts", 201, json={
+        "id": "ZC", "carrier_id": "ZHM", "effective_date": "2026-04-01", "expiry_date": "2027-03-31",
+        "rate_card": [{"lane": "DEL-BOM", "rate_per_kg": 12, "fuel_surcharge_percent": 10, "gst_percent": 18}]})
+    await ws.shipment("S1", carrier_id="ZHM")
+    await ws.call("POST", f"/freight-bills/{single['id']}/reaudit", 202)
+    assert (await ws.audit(single["id"]))["status"] == "approved"

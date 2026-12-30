@@ -29,7 +29,7 @@ Only positive overcharge amounts from error findings for base charge, fuel surch
 
 This is quantified evidence, not a complete calculation of recoverable loss: indirect tax/fuel effects of an excessive base, weight-only discrepancies and missing-contract exposure are not estimated. Unknown monetary exposure is null when issues or ambiguity exist but no positive amount was quantified; it is not presented as zero loss. A clean invoice has zero risk regardless of size.
 
-For a ₹1 crore invoice, a single ₹10 base overcharge scores 10 (severity only), while ₹10 lakh scores 80 (60 amount + 10 percentage + 10 severity). Both still receive `flag` under the default routing policy. Two warnings retain the original 0.84 confidence and human-review routing. Even zero configured deductions cannot bypass duplicate rejection, hard carrier/weight disputes, or the requirement for no errors before automatic approval.
+For a ₹1 crore invoice, a single ₹10 base overcharge scores 10 (severity only), while ₹10 lakh scores 80 (60 amount + 10 percentage + 10 severity). Both still receive `flag` under the default routing policy. Two warnings retain the original 0.84 confidence and human-review routing. Even zero configured deductions cannot bypass duplicate rejection, weight disputes, review of unknown carriers, or the requirement for no errors before automatic approval.
 
 ## Preview and operational limits
 

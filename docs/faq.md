@@ -24,7 +24,7 @@ The current policy treats sufficiently strong deterministic evidence as directly
 
 ### Why reject duplicates but dispute other errors?
 
-A duplicate is structurally invalid for payment and is mapped to `reject`. Rate, contract, or weight problems may be legitimate invoices requiring a carrier dispute, so they map to `dispute`.
+A duplicate is structurally invalid for payment and is mapped to `reject`. Rate, contract, or weight problems may be legitimate invoices requiring a carrier dispute, so they map to `dispute`. A carrier we have no record of is a gap in our records rather than a fault in the bill, so a person looks first.
 
 ## Architecture
 

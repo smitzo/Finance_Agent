@@ -76,9 +76,12 @@ def route_decision(findings: list[dict], confidence: float, policy: ScoringPolic
         return "reject"
     if confidence >= policy.auto_approve_threshold and not errors:
         return "auto_approve"
-    if confidence <= policy.dispute_threshold or errors & {"UNKNOWN_CARRIER", "WEIGHT_MISMATCH"}:
+    if "WEIGHT_MISMATCH" in errors:
         return "dispute"
-    return "flag"
+    if "UNKNOWN_CARRIER" in errors:
+        # The other errors follow from having no record to compare with, which is our gap, not the carrier's.
+        return "flag"
+    return "dispute" if confidence <= policy.dispute_threshold else "flag"
 
 
 def judge(findings: list[dict], policy: ScoringPolicy, ambiguous: bool = False,

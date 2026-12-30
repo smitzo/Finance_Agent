@@ -77,12 +77,21 @@ def test_duplicate_exposure_is_total_and_score_is_bounded():
     assert result["identified_overcharge"] == 100 and result["score"] == 100
 
 
-@pytest.mark.parametrize("code,expected", [("DUPLICATE_BILL", "reject"), ("UNKNOWN_CARRIER", "dispute"),
+@pytest.mark.parametrize("code,expected", [("DUPLICATE_BILL", "reject"), ("UNKNOWN_CARRIER", "flag"),
                                           ("WEIGHT_MISMATCH", "dispute"), ("BASE_CHARGE_MISMATCH", "flag")])
 def test_zero_penalties_cannot_bypass_hard_controls(code, expected):
     policy = ScoringPolicy(error_penalty=0, warning_penalty=0, ambiguity_penalty=0)
     findings = [finding(code)]
     assert route_decision(findings, confidence_score(findings, policy), policy) == expected
+
+
+@pytest.mark.parametrize("also,expected", [
+    ([], "flag"), (["NO_CONTRACT", "INVALID_GST", "TOTAL_INCONSISTENT"], "flag"),
+    (["WEIGHT_MISMATCH"], "dispute"), (["DUPLICATE_BILL"], "reject"),
+])
+def test_an_unknown_carrier_goes_to_a_person_unless_another_finding_decides(also, expected):
+    findings = [finding(code) for code in ["UNKNOWN_CARRIER", *also]]
+    assert route_decision(findings, confidence_score(findings, ScoringPolicy()), ScoringPolicy()) == expected
 
 
 @pytest.mark.asyncio

@@ -86,7 +86,7 @@ Without an OpenAI key, or when the model is unreachable:
 - all exact rules continue;
 - known-carrier overlapping contracts use the lowest-rate fallback;
 - carrier names that differ only in case, punctuation, `M/s` or legal suffixes still match;
-- genuinely fuzzy carrier names cannot be normalized and can become unknown-carrier disputes before contract selection (the demo's printed-name variants all resolve without the model, so the shared demo shows none);
+- genuinely fuzzy carrier names cannot be normalized and can go to review as unknown carriers before contract selection (the demo's printed-name variants all resolve without the model, so the shared demo shows none);
 - explanations use deterministic fallback text.
 
 This degraded behavior is intentional and should be visible when interpreting demo outcomes.
