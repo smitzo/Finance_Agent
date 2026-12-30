@@ -18,12 +18,12 @@ from app.agent.agent import validate
 # check_duplicate 
 
 def test_no_duplicate():
-    f = check_duplicate("SFX/2025/00234", "CAR001", [])
+    f = check_duplicate("WR/2026/0611", "TR-WEST", [])
     assert f.severity == "ok"
 
 
 def test_duplicate_detected():
-    f = check_duplicate("SFX/2025/00234", "CAR001", ["FB-2025-101"])
+    f = check_duplicate("WR/2026/0611", "TR-WEST", ["SB-02"])
     assert f.severity == "error"
     assert f.code == "DUPLICATE_BILL"
 
@@ -31,12 +31,12 @@ def test_duplicate_detected():
 # check_carrier_known 
 
 def test_carrier_known():
-    f = check_carrier_known("CAR001", "Safexpress Logistics")
+    f = check_carrier_known("TR-WEST", "Sample Western Roadways")
     assert f.severity == "ok"
 
 
 def test_carrier_unknown():
-    f = check_carrier_known(None, "Gati KWE Logistics")
+    f = check_carrier_known(None, "Sample Hill Movers")
     assert f.severity == "error"
     assert f.code == "UNKNOWN_CARRIER"
 
@@ -71,7 +71,7 @@ async def test_validate_does_not_treat_unresolved_carrier_id_as_known():
 
 def test_contract_active():
     contract = {
-        "id": "CC-2024-SFX-001",
+        "id": "RC-A",
         "status": "active",
         "effective_date": "2024-01-01",
         "expiry_date": "2025-12-31",
@@ -82,7 +82,7 @@ def test_contract_active():
 
 def test_contract_expired_status():
     contract = {
-        "id": "CC-2023-TCI-001",
+        "id": "RC-B",
         "status": "expired",
         "effective_date": "2023-07-01",
         "expiry_date": "2024-06-30",
@@ -94,7 +94,7 @@ def test_contract_expired_status():
 
 def test_contract_date_lapsed():
     contract = {
-        "id": "CC-2024-DEL-001",
+        "id": "RC-C",
         "status": "active",
         "effective_date": "2024-04-01",
         "expiry_date": "2025-03-31",
@@ -136,7 +136,7 @@ def test_small_rate_overcharge_is_an_error():
 
 
 def test_rate_mismatch_error():
-    # FB-2025-105: 8.70 vs 8.00 = 8.75% over → error (>5%)
+    # 8.70 vs 8.00 = 8.75% over → error (>5%)
     bill = {"rate_per_kg": 8.70}
     rate_row = {"rate_per_kg": 8.00}
     f = check_rate(bill, rate_row, "2025-01-25")
@@ -181,7 +181,7 @@ def test_fuel_surcharge_original():
 
 
 def test_fuel_surcharge_revised():
-    # FB-2025-108: revised on 2024-10-01 to 18%; bill date 2024-11-20
+    # Revised on 2024-10-01 to 18%; bill date 2024-11-20
     bill = {"base_charge": 21250.00, "fuel_surcharge": 3825.00}
     rate_row = {
         "fuel_surcharge_percent": 12,
@@ -232,7 +232,7 @@ def test_weight_partial_delivery_valid():
 
 
 def test_weight_overbilling_detected():
-    # FB-2025-104: 1500kg billed, BOL=1200kg, prior billed=800kg → remaining=400kg
+    # 1500kg billed, BOL=1200kg, prior billed=800kg → remaining=400kg
     bill = {"billed_weight_kg": 1500}
     bols = [{"actual_weight_kg": 1200}]
     f = check_weight_vs_bol(bill, bols, prior_billed_weight=800)

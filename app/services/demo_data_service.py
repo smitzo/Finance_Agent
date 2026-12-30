@@ -2,7 +2,7 @@
 Demo data generation and cleanup.
 
 Demo records are deterministic and isolated with DEMO/CAR-DEMO prefixes so they
-can be safely loaded, processed, and removed without touching assignment seed
+can be safely loaded, processed, and removed without touching the sample
 data or user-created bills.
 """
 

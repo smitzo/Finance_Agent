@@ -236,7 +236,7 @@ async def test_requests_use_parameters_accepted_by_reasoning_models(monkeypatch)
 async def test_unknown_carrier_id_from_model_is_discarded(monkeypatch):
     monkeypatch.setattr(llm_service, "_llm_circuit_open_until_monotonic", 0.0)
     monkeypatch.setattr(llm_service, "_get_llm_client", lambda: ("openai", _fake_client("CAR999", [])))
-    assert await llm_service.normalize_carrier_name("Someone", [{"id": "CAR001", "name": "A"}]) is None
+    assert await llm_service.normalize_carrier_name("Someone", [{"id": "TR-WEST", "name": "A"}]) is None
 
 
 @pytest.mark.asyncio

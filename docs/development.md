@@ -41,7 +41,7 @@ Provide reachable PostgreSQL, Redis, and Neo4j endpoints, then run:
 ```bash
 alembic upgrade head
 python scripts/checkpoint_setup.py
-python scripts/seed_loader.py
+python scripts/seed_loader.py                     # sample data; add "seed_data.json demo" to load it where the demo sign-in sees it
 
 uvicorn app.main:app --reload --port 8000
 celery -A app.worker.celery_app:celery_app worker --loglevel=INFO

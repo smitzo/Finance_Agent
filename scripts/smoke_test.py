@@ -1,5 +1,7 @@
 """
-Basic API smoke test for local/dev runs.
+Basic API smoke test for local/dev runs, after
+`python scripts/seed_loader.py seed_data.json demo`.
+Signs in as the demo identity (DEMO_USERNAME and DEMO_PASSWORD, "demo" by default).
 
 Usage:
   python scripts/smoke_test.py
@@ -9,6 +11,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import time
 from typing import Any
@@ -20,18 +23,18 @@ def _build_payload() -> dict[str, Any]:
     suffix = str(int(time.time()))
     return {
         "id": f"FB-SMOKE-{suffix}",
-        "carrier_id": "CAR001",
-        "carrier_name": "Safexpress Logistics",
+        "carrier_id": "TR-DECCAN",
+        "carrier_name": "Sample Deccan Carriers",
         "bill_number": f"SMOKE/{suffix}",
-        "bill_date": "2025-02-15",
-        "shipment_reference": "SHP-2025-002",
-        "lane": "DEL-BLR",
-        "billed_weight_kg": 850,
-        "rate_per_kg": 15.00,
-        "base_charge": 12750.00,
-        "fuel_surcharge": 1020.00,
-        "gst_amount": 2479.00,
-        "total_amount": 16249.00,
+        "bill_date": "2026-10-13",
+        "shipment_reference": "TRIP-2003",
+        "lane": "HYD-PNQ",
+        "billed_weight_kg": 1400,
+        "rate_per_kg": 7.20,
+        "base_charge": 10080.00,
+        "fuel_surcharge": 907.20,
+        "gst_amount": 1977.70,
+        "total_amount": 12964.90,
     }
 
 
@@ -44,6 +47,11 @@ async def main() -> None:
         health = await client.get("/health")
         health.raise_for_status()
         print(f"[ok] health: {health.json()}")
+
+        login = await client.post("/auth/login", json={
+            "email": os.getenv("DEMO_USERNAME", "demo"), "password": os.getenv("DEMO_PASSWORD", "demo")})
+        login.raise_for_status()
+        client.headers["Authorization"] = f"Bearer {login.json()['token']}"
 
         ingest = await client.post("/freight-bills", json=payload)
         ingest.raise_for_status()

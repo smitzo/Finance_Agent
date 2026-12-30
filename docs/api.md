@@ -71,23 +71,24 @@ curl -H "Authorization: Bearer $TOKEN" -X POST http://localhost:8000/freight-bil
   -H 'X-Correlation-ID: import-2026-08-17-001' \
   -d '{
     "idempotency_key": "erp-freight-2026-00821",
-    "carrier_id": "CAR001",
-    "carrier_name": "Safexpress Logistics",
-    "bill_number": "SFX/2026/00821",
-    "bill_date": "2026-08-17",
-    "shipment_reference": "SHP-2025-002",
-    "lane": "DEL-BLR",
-    "billed_weight_kg": 850,
-    "rate_per_kg": 15,
+    "carrier_id": "TR-DECCAN",
+    "carrier_name": "Sample Deccan Carriers",
+    "bill_number": "DC-1190",
+    "bill_date": "2026-10-13",
+    "lr_number": "DC-77131",
+    "shipment_reference": "TRIP-2003",
+    "lane": "HYD-PNQ",
+    "billed_weight_kg": 1400,
+    "rate_per_kg": 7.2,
     "billing_unit": "kg",
-    "base_charge": 12750,
-    "fuel_surcharge": 1020,
-    "gst_amount": 2479,
-    "total_amount": 16249
+    "base_charge": 10080,
+    "fuel_surcharge": 907.2,
+    "gst_amount": 1977.7,
+    "total_amount": 12964.9
   }'
 ```
 
-`CAR001` and `SHP-2025-002` come from the seed data; use records from your own workspace. The response is `202 Accepted`. Keep the returned `X-Correlation-ID` to trace the bill across API and worker logs.
+`TR-DECCAN` and `TRIP-2003` come from the sample data in `seed_data.json`; use records from your own workspace. The response is `202 Accepted`. Keep the returned `X-Correlation-ID` to trace the bill across API and worker logs.
 
 Extra lines before GST go in `extra_charges`, for example `[{"type": "pickup", "amount": 150}]`, and count towards `total_amount`. Types: `pickup`, `delivery`, `loading`, `unloading`, `docket`, `detention`, `toll`, `insurance`, `other`.
 
@@ -97,8 +98,8 @@ A bill for many lorry receipts sends `lines` (up to 500) in place of the shipmen
 
 ```json
 {
-  "carrier_id": "CAR001", "carrier_name": "Safexpress Logistics",
-  "bill_number": "SFX/2026/OCT", "bill_date": "2026-10-31",
+  "carrier_id": "TR-WEST", "carrier_name": "Sample Western Roadways",
+  "bill_number": "WR/2026/OCT", "bill_date": "2026-10-31",
   "lines": [
     {"lr_number": "LR-7781", "vehicle_number": "MH12AB1234", "shipment_reference": "SHP-1", "lane": "DEL-BLR",
      "billed_weight_kg": 850, "rate_per_kg": 15, "base_charge": 12750, "fuel_surcharge": 1020},
