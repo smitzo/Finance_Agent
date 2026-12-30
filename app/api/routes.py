@@ -560,7 +560,7 @@ async def list_freight_bills(
 
 @router.get("/freight-bills/export.csv", response_class=StreamingResponse)
 async def export_freight_bills(
-    layout: Literal["invoices", "payment"] = "invoices",
+    layout: Literal["invoices", "payment", "lines"] = "invoices",
     filters: BillFilters = Depends(),
     tenant_id: str = Depends(current_tenant),
 ) -> StreamingResponse:

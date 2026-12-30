@@ -9,6 +9,7 @@ import { StatusBadge, billStatuses, statusLabel } from "../components/ui/StatusB
 import { FilterDate, FilterSelect, SearchInput, Toolbar } from "../components/ui/Toolbar";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { billScope } from "../features/bills/BillLines";
 import { IssueSummary } from "../features/bills/Findings";
 import { BillBulkActions } from "../features/bulk/BulkActions";
 import { api } from "../lib/api";
@@ -71,11 +72,11 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
   const canBulk = can("bills:review") || can("bills:reaudit") || can("bills:delete");
   const selection = useSelection([debouncedQ, status, carrier, from, to].join("|"));
 
-  async function exportCsv() {
+  async function exportCsv(layout: "invoices" | "lines") {
     setExporting(true);
     try {
-      downloadBlob(`invoices-${todayIso()}.csv`, await api.exportBills(query, "invoices"));
-      showToast("Downloaded every matching invoice.", "success");
+      downloadBlob(`${layout === "lines" ? "lorry-receipts" : "invoices"}-${todayIso()}.csv`, await api.exportBills(query, layout));
+      showToast(layout === "lines" ? "Downloaded every lorry receipt of the matching invoices." : "Downloaded every matching invoice.", "success");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Export failed.", "error");
     } finally {
@@ -95,9 +96,9 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
         </div>
       ),
     },
-    { key: "carrier", header: "Carrier", render: (row) => <div className="min-w-0"><p className="max-w-[220px] truncate font-medium">{row.carrier_name}</p><p className="text-xs text-slate-500 dark:text-zinc-400">{row.lane ?? "—"}{row.shipment_reference ? ` · ${row.shipment_reference}` : ""}</p></div> },
+    { key: "carrier", header: "Carrier", render: (row) => <div className="min-w-0"><p className="max-w-[220px] truncate font-medium">{row.carrier_name}</p><p className="text-xs text-slate-500 dark:text-zinc-400">{billScope(row)}</p></div> },
     { key: "date", header: "Bill date", sortKey: "bill_date", hideOnMobile: true, render: (row) => formatDate(row.bill_date) },
-    { key: "issue", header: "Top finding", hideOnMobile: true, className: "max-w-[220px]", render: (row) => <IssueSummary issues={row.issues} /> },
+    { key: "issue", header: "Top finding", hideOnMobile: true, className: "max-w-[220px]", render: (row) => <IssueSummary issues={row.issues} count={row.issue_count} /> },
     { key: "confidence", header: "Confidence", hideOnMobile: true, align: "right", render: (row) => <span className="tabular-nums text-slate-600 dark:text-zinc-300">{formatPercent(row.confidence_score)}</span> },
     { key: "amount", header: "Amount", sortKey: "total_amount", align: "right", render: (row) => <span className="font-semibold tabular-nums">{formatCurrency(row.total_amount, true)}</span> },
     { key: "status", header: "Status", render: (row) => <StatusBadge status={row.status} /> },
@@ -112,7 +113,8 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
         actions={
           <>
             <Button variant="secondary" onClick={reload} icon={<RefreshCw className={`h-4 w-4 ${loading ? "animate-spin motion-reduce:animate-none" : ""}`} />}>Refresh</Button>
-            <Button variant="secondary" onClick={exportCsv} loading={exporting} icon={<Download className="h-4 w-4" />} disabled={!data?.total}>Export CSV</Button>
+            <Button variant="secondary" onClick={() => exportCsv("invoices")} loading={exporting} icon={<Download className="h-4 w-4" />} disabled={!data?.total}>Export CSV</Button>
+            <Button variant="secondary" onClick={() => exportCsv("lines")} disabled={!data?.total || exporting}>Export lorry receipts</Button>
             {can("bills:write") ? <LinkButton href={href("intake")} icon={<FileInput className="h-4 w-4" />}>Add invoices</LinkButton> : null}
           </>
         }
@@ -124,7 +126,7 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
       ) : null}
       <Card className="overflow-hidden">
         <Toolbar>
-          <SearchInput value={q} onChange={setQ} placeholder="Search number, carrier, lane, shipment or ID" className="lg:max-w-sm" />
+          <SearchInput value={q} onChange={setQ} placeholder="Search number, carrier, lane, LR or shipment" className="lg:max-w-sm" />
           <FilterSelect label="Status" value={status} onChange={setStatus}>
             <option value="">All statuses</option>
             <option value="awaiting_review,failed">Needs attention</option>
@@ -146,7 +148,7 @@ export function InvoicesPage({ params }: { params: URLSearchParams }) {
             selected={selection.selected}
             onClear={selection.clear}
             onDone={() => void reload()}
-            actions={["approve", "dispute", "reject", "reaudit", "delete"]}
+            actions={["approve", "approve_payable", "dispute", "reject", "reaudit", "delete"]}
           />
         ) : null}
         <DataTable

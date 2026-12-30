@@ -8,6 +8,7 @@
 | Same record ID in two workspaces | Both accepted and audited independently | Composite keys `(tenant_id, id)` |
 | Retried idempotency key | Return previously accepted bill | Tenant/workflow unique key |
 | Repeated carrier bill number, including reformatted (`KRW/25-26/001` vs `krw-25-26-001`) | Reject at intake or agent decision; the later-ingested bill is the duplicate | Normalized-number lookup in PostgreSQL |
+| Imported file with several rows for one carrier and bill number | One bill with a line per row; GST and total may be given once, repeated, or split over the rows, and the reading that adds up is used | `billImport.ts` |
 | Missing carrier ID, name differs only in formatting | Deterministic match | `match_carrier_exactly` |
 | Missing carrier ID with similar name | Bounded fuzzy normalization | LLM service |
 | Unparseable bill date | Hard error; contract checks cannot run | `check_bill_date` |

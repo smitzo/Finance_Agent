@@ -58,7 +58,7 @@ export function DisputesPage() {
   const openColumns: Column<BillSummary>[] = [
     { key: "bill", header: "Invoice", render: (row) => <div><p className="font-semibold">{row.bill_number}</p><p className="text-xs text-slate-500 dark:text-zinc-400">{row.carrier_name}</p></div> },
     { key: "date", header: "Bill date", hideOnMobile: true, render: (row) => formatDate(row.bill_date) },
-    { key: "reason", header: "Disputed for", className: "max-w-[260px]", render: (row) => <IssueSummary issues={row.issues} /> },
+    { key: "reason", header: "Disputed for", className: "max-w-[260px]", render: (row) => <IssueSummary issues={row.issues} count={row.issue_count} /> },
     { key: "age", header: "Open for", hideOnMobile: true, render: (row) => formatRelative(row.updated_at ?? row.created_at) },
     { key: "amount", header: "Disputed value", align: "right", render: (row) => <span className="font-semibold tabular-nums">{formatCurrency(row.total_amount, true)}</span> },
     {

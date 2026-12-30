@@ -6,6 +6,8 @@ migrated database:  pytest -m integration
 
 from __future__ import annotations
 
+import csv
+import io
 import os
 import uuid
 
@@ -128,6 +130,13 @@ async def test_wrong_lines_are_separated_and_the_rest_is_paid(ws):
     assert held["decision_reason"].startswith("2 of 6 lines are payable as billed")
     settled = held["evidence"]["settlement"]
     assert round(sum(settled[k] for k in ("payable", "disputed", "held", "unverified")), 2) == held["total_amount"]
+
+    rows = list(csv.DictReader(io.StringIO((await ws.client.get(
+        "/freight-bills/export.csv", headers=ws.headers, params={"layout": "lines", "q": held["bill_number"]})).text)))
+    assert [r["result"] for r in rows] == [item["outcome"] for item in held["lines"]]
+    assert rows[1]["disputed_before_gst"] == "1100" and rows[5]["missing_record"] == "Contract for the lane"
+    on_s3 = (await ws.call("GET", "/shipments/S3"))["bills"][0]["on_shipment"]
+    assert on_s3 == {"lines": 2, "billed_weight_kg": 2000, "amount_before_gst": 26400}
 
     paid = await ws.review(held["id"], "approve_payable")
     assert (paid["status"], paid["approved_amount"]) == ("approved", held["payable_amount"])

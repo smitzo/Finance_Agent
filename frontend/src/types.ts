@@ -67,6 +67,8 @@ export type Issue = {
   severity: Severity | string;
   message: string;
   detail?: Record<string, unknown>;
+  /** The line it is about, on a bill with several. */
+  line?: number;
 };
 
 export type BillSummary = {
@@ -77,7 +79,11 @@ export type BillSummary = {
   bill_date: string | null;
   shipment_reference: string | null;
   lane: string | null;
+  billed_weight_kg: number | null;
+  line_count: number;
   total_amount: number;
+  /** What the audit supports paying; null before an audit. */
+  payable_amount: number | null;
   approved_amount: number | null;
   resolution: string | null;
   status: BillStatus;
@@ -85,6 +91,7 @@ export type BillSummary = {
   confidence_score: number | null;
   risk_score?: number | null;
   issues: Issue[];
+  issue_count: number;
   reviewed_by: string | null;
   created_at: string | null;
   updated_at: string | null;
@@ -115,7 +122,65 @@ export type ExtraCharge = { type: ExtraService | "other"; amount: number };
 /** The most a contract allows per shipment for one extra. */
 export type AgreedCharge = { type: ExtraService; amount: number; always?: boolean };
 
+/** Every rupee of a charge, a line or a bill is in exactly one of these. */
+export type Amounts = { payable: number; disputed: number; held: number; unverified: number };
+
+export type SettledCharge = Amounts & { type: string; billed: number; reason: string | null; missing: string | null };
+
+export type Settlement = Amounts & { charges: SettledCharge[]; lines_payable: number };
+
+export type LineOutcome = "pay" | "pay_agreed" | "hold" | "cannot_verify";
+
+/** One lorry receipt as billed, before GST. */
+export type BillLineInput = {
+  lr_number?: string | null;
+  vehicle_number?: string | null;
+  shipment_reference?: string | null;
+  lane: string;
+  billed_weight_kg: number;
+  rate_per_kg?: number | null;
+  billing_unit?: string;
+  base_charge: number;
+  fuel_surcharge: number;
+  extra_charges?: ExtraCharge[];
+};
+
+export type BillLine = {
+  line_number: number;
+  lr_number: string | null;
+  vehicle_number: string | null;
+  shipment_reference: string | null;
+  lane: string | null;
+  billed_weight_kg: number | null;
+  rate_per_kg: number | null;
+  billing_unit: string | null;
+  base_charge: number | null;
+  fuel_surcharge: number | null;
+  extra_charges: ExtraCharge[];
+  contract_id: string | null;
+  outcome: LineOutcome | null;
+  payable_amount: number | null;
+  disputed_amount: number | null;
+  held_amount: number | null;
+  unverified_amount: number | null;
+  charges: SettledCharge[];
+};
+
+/** Why one line of a long bill was settled as it was. */
+export type LineEvidence = {
+  line: number;
+  contract: { id: string; matched_rate_row?: RateRow | null } | null;
+  ambiguity_note: string | null;
+  shipment: { id: string; shipment_date?: string; status?: string; total_weight_kg?: number | null } | null;
+  bols_count: number;
+  delivered_weight_kg: number;
+  prior_billed_weight: number;
+  prior_bill_ids: string[];
+};
+
 export type BillEvidence = {
+  settlement?: Settlement | null;
+  lines?: LineEvidence[];
   scoring_policy?: PolicyVersion | null;
   risk_assessment?: RiskAssessment | null;
   findings?: Issue[];
@@ -135,7 +200,7 @@ export type BillEvidence = {
 export type Bill = BillSummary & {
   workflow_type: string;
   idempotency_key: string | null;
-  billed_weight_kg: number | null;
+  lines: BillLine[];
   rate_per_kg: number | null;
   billing_unit: string | null;
   base_charge: number | null;
@@ -155,21 +220,15 @@ export type Bill = BillSummary & {
   correlation_id: string | null;
 };
 
-export type BillInput = {
+export type BillInput = Partial<BillLineInput> & {
   id?: string;
   idempotency_key?: string;
   carrier_id?: string | null;
   carrier_name: string;
   bill_number: string;
   bill_date: string;
-  shipment_reference?: string | null;
-  lane: string;
-  billed_weight_kg: number;
-  rate_per_kg?: number | null;
-  billing_unit?: string;
-  base_charge: number;
-  fuel_surcharge: number;
-  extra_charges?: ExtraCharge[];
+  /** A bill with one lorry receipt has its fields here; one with more has them in `lines`. */
+  lines?: BillLineInput[];
   gst_amount: number;
   total_amount: number;
 };
@@ -198,7 +257,7 @@ export type AuditEvent = {
   created_at: string;
 };
 
-export type ReviewDecision = "approve" | "dispute" | "reject";
+export type ReviewDecision = "approve" | "approve_payable" | "dispute" | "reject";
 export type DisputeOutcome = "credit_note" | "withdrawn" | "upheld";
 
 export type Carrier = {
@@ -285,7 +344,8 @@ export type Shipment = {
 
 export type ShipmentDetail = Shipment & {
   bols: Bol[];
-  bills: BillSummary[];
+  /** `on_shipment` is the part of the invoice billed for this shipment. */
+  bills: Array<BillSummary & { on_shipment: { lines: number; billed_weight_kg: number; amount_before_gst: number } | null }>;
 };
 
 export type ShipmentInput = {

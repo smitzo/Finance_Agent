@@ -184,7 +184,7 @@ function RecentTable({ rows }: { rows: BillSummary[] }) {
   const columns: Column<BillSummary>[] = [
     { key: "bill", header: "Invoice", render: (row) => <div><p className="font-semibold">{row.bill_number}</p><p className="text-xs text-slate-500 dark:text-zinc-400">{row.carrier_name}</p></div> },
     { key: "date", header: "Date", hideOnMobile: true, render: (row) => formatDate(row.bill_date) },
-    { key: "issue", header: "Top finding", hideOnMobile: true, className: "max-w-[200px]", render: (row) => <IssueSummary issues={row.issues} /> },
+    { key: "issue", header: "Top finding", hideOnMobile: true, className: "max-w-[200px]", render: (row) => <IssueSummary issues={row.issues} count={row.issue_count} /> },
     { key: "amount", header: "Amount", align: "right", render: (row) => <span className="font-semibold tabular-nums">{formatCurrency(row.total_amount)}</span> },
     { key: "status", header: "Status", render: (row) => <StatusBadge status={row.status} /> },
   ];

@@ -11,6 +11,7 @@ import { StatusBadge } from "../components/ui/StatusBadge";
 import { Tabs } from "../components/ui/Tabs";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
+import { BillLinesTable, SettlementSummary } from "../features/bills/BillLines";
 import { BillEditDrawer, EDITABLE_STATUSES } from "../features/bills/BillEditDrawer";
 import { FindingsList } from "../features/bills/Findings";
 import { ResolveDisputeModal } from "../features/bills/ResolveDisputeModal";
@@ -135,13 +136,14 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
                 onChange={setTab}
                 tabs={[
                   { id: "summary", label: "Summary", count: problems.length || undefined },
-                  { id: "evidence", label: "Evidence" },
+                  ...(data.lines.length > 1 ? [{ id: "lines", label: "Lorry receipts", count: data.lines.length }] : [{ id: "evidence", label: "Evidence" }]),
                   { id: "audit", label: "Audit trail", count: audit.data?.length },
                 ]}
               />
             </div>
             <CardBody>
               {tab === "summary" ? <SummaryTab bill={data} findings={findings} /> : null}
+              {tab === "lines" ? <BillLinesTable bill={data} /> : null}
               {tab === "evidence" ? <EvidenceTab bill={data} /> : null}
               {tab === "audit" ? <AuditTrail events={audit.data ?? []} loading={audit.loading} error={audit.error} /> : null}
             </CardBody>
@@ -149,6 +151,10 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
         </div>
 
         <div className="grid content-start gap-6">
+          <Card>
+            <CardHeader title="What to pay" description="What your contracts and shipment records support." />
+            <CardBody><SettlementSummary bill={data} /></CardBody>
+          </Card>
           <RiskAssessmentCard evidence={evidence} />
           <Card>
             <CardHeader title="Charges" />
@@ -166,7 +172,7 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
                 <div className="flex justify-between font-semibold text-emerald-700 dark:text-emerald-300"><span>Approved to pay</span><span className="tabular-nums">{formatCurrency(data.approved_amount, true)}</span></div>
               ) : null}
               {data.approved_amount != null && data.approved_amount < data.total_amount ? (
-                <div className="flex justify-between text-xs text-slate-500"><span>Recovered</span><span className="tabular-nums">{formatCurrency(data.total_amount - data.approved_amount, true)}</span></div>
+                <div className="flex justify-between text-xs text-slate-500"><span>{data.resolution ? "Recovered" : "Left unpaid"}</span><span className="tabular-nums">{formatCurrency(data.total_amount - data.approved_amount, true)}</span></div>
               ) : null}
             </CardBody>
           </Card>
@@ -174,7 +180,7 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
           {data.status === "awaiting_review" && can("bills:review") ? (
             <Card className="border-amber-200 dark:border-amber-400/20">
               <CardHeader title="Your decision" description="Approve to pay, dispute to send back to the carrier, or reject outright." />
-              <CardBody><ReviewPanel billId={data.id} onDone={reloadAll} /></CardBody>
+              <CardBody><ReviewPanel bill={data} onDone={reloadAll} /></CardBody>
             </Card>
           ) : null}
 
@@ -239,13 +245,24 @@ export function InvoiceDetailPage({ billId }: { billId: string }) {
 }
 
 function SummaryTab({ bill, findings }: { bill: Bill; findings: Issue[] }) {
+  const many = bill.lines.length > 1;
+  const [line] = bill.lines;
   return (
     <div className="grid gap-6">
       <DescriptionList
         columns={4}
-        items={[
+        items={many ? [
+          ["Bill date", formatDate(bill.bill_date)],
+          ["Covers", `${bill.lines.length} lorry receipts`],
+          ["Lane", bill.lane ?? `${new Set(bill.lines.map((item) => item.lane)).size} lanes`],
+          ["Carrier ID", bill.carrier_id ?? "Unresolved"],
+          ["Billed weight", formatNumber(bill.billed_weight_kg, " kg")],
+          ["Idempotency key", bill.idempotency_key ?? "—"],
+        ] : [
           ["Bill date", formatDate(bill.bill_date)],
           ["Lane", bill.lane],
+          ["LR number", line?.lr_number ?? "—"],
+          ["Vehicle", line?.vehicle_number ?? "—"],
           ["Shipment", bill.shipment_reference ? <a key="s" className="text-emerald-700 hover:underline dark:text-accent" href={href(`shipments/${encodeURIComponent(bill.shipment_reference)}`)}>{bill.shipment_reference}</a> : "—"],
           ["Carrier ID", bill.carrier_id ?? "Unresolved"],
           ["Billed weight", formatNumber(bill.billed_weight_kg, " kg")],
@@ -370,6 +387,7 @@ const eventLabels: Record<string, string> = {
   context_loaded: "Evidence gathered",
   validation_complete: "Checks completed",
   contract_ambiguity_resolved: "Contract selected",
+  contracts_chosen: "Contracts selected",
   ambiguity_resolution_skipped: "Contract selection skipped",
   decision_made: "Decision made",
   reviewer_decision_submitted: "Reviewer decision submitted",

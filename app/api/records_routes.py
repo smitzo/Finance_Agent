@@ -637,7 +637,17 @@ async def _shipment_detail(db: AsyncSession, tenant_id: str, shipment_id: str) -
         FreightBill.tenant_id == tenant_id, has_line(FreightBillLine.shipment_reference == shipment_id),
     ).order_by(FreightBill.created_at.asc()))).scalars().all()
     data["bols"] = [bol_row(b) for b in bols]
-    data["bills"] = [bill_summary(fb) for fb in bills]
+    here: dict[str, dict] = {}
+    for line in (await db.execute(select(FreightBillLine).where(
+        FreightBillLine.tenant_id == tenant_id, FreightBillLine.shipment_reference == shipment_id,
+    ))).scalars():
+        part = here.setdefault(line.freight_bill_id, {"lines": 0, "billed_weight_kg": 0.0, "amount_before_gst": 0.0})
+        part["lines"] += 1
+        part["billed_weight_kg"] += line.billed_weight_kg or 0
+        part["amount_before_gst"] += round((line.base_charge or 0) + (line.fuel_surcharge or 0)
+                                           + sum(extra["amount"] for extra in line.extra_charges or []), 2)
+    # A bill's total covers all its lines; ``on_shipment`` is the part billed for this one.
+    data["bills"] = [{**bill_summary(fb), "on_shipment": here.get(fb.id)} for fb in bills]
     return data
 
 

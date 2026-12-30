@@ -16,6 +16,7 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { FindingsList, IssueSummary } from "../features/bills/Findings";
 import { RiskAssessmentCard } from "../features/scoring/RiskAssessmentCard";
+import { billScope, SettlementSummary } from "../features/bills/BillLines";
 import { ReviewPanel } from "../features/bills/ReviewPanel";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatNumber, formatPercent, formatRelative, humanize } from "../lib/format";
@@ -140,7 +141,7 @@ function ReviewQueue({ state, onChanged, offset, onOffset, resetKey, filtered }:
     <div className="grid gap-5 xl:grid-cols-[400px_1fr]">
       <Card className="self-start overflow-hidden">
         {canBulk ? (
-          <BillBulkActions selected={selection.selected} onClear={selection.clear} onDone={() => { setSelectedId(null); onChanged(); }} actions={["approve", "dispute", "reject", "reaudit"]} />
+          <BillBulkActions selected={selection.selected} onClear={selection.clear} onDone={() => { setSelectedId(null); onChanged(); }} actions={["approve", "approve_payable", "dispute", "reject", "reaudit"]} />
         ) : null}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-white/10 dark:text-zinc-400">
           <span className="flex items-center gap-3">
@@ -193,7 +194,7 @@ function ReviewQueue({ state, onChanged, offset, onOffset, resetKey, filtered }:
                       <span className="flex items-center justify-end gap-1 text-[11px] text-amber-700 dark:text-amber-300"><Clock3 className="h-3 w-3" />{formatRelative(row.created_at)}</span>
                     </span>
                   </div>
-                  <div className="mt-2"><IssueSummary issues={row.issues} /></div>
+                  <div className="mt-2"><IssueSummary issues={row.issues} count={row.issue_count} /></div>
                 </button>
               </li>
             );
@@ -209,7 +210,7 @@ function ReviewQueue({ state, onChanged, offset, onOffset, resetKey, filtered }:
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2"><Badge tone="warn">Needs decision</Badge>{bill?.confidence_score != null ? <Badge>Confidence {formatPercent(bill.confidence_score)}</Badge> : null}</div>
                 <h2 className="mt-3 break-words text-xl font-semibold">{selectedSummary.bill_number}</h2>
-                <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">{selectedSummary.carrier_name} · {selectedSummary.lane} · {formatDate(selectedSummary.bill_date)}</p>
+                <p className="mt-1 text-sm text-slate-500 dark:text-zinc-400">{selectedSummary.carrier_name} · {billScope(selectedSummary)} · {formatDate(selectedSummary.bill_date)}</p>
               </div>
               <div className="sm:text-right">
                 <p className="text-xs text-slate-500">Invoice total</p>
@@ -235,12 +236,18 @@ function ReviewQueue({ state, onChanged, offset, onOffset, resetKey, filtered }:
                     ["Rate", bill.rate_per_kg != null ? `${formatCurrency(bill.rate_per_kg, true)}/kg` : bill.billing_unit === "FTL" ? "FTL" : "—"],
                     [bill.extra_charges?.length ? "Base + fuel + extras" : "Base + fuel", formatCurrency((bill.base_charge ?? 0) + (bill.fuel_surcharge ?? 0) + extraTotal(bill.extra_charges), true)],
                     ["GST", formatCurrency(bill.gst_amount, true)],
-                    ["Contract", bill.evidence?.chosen_contract?.id ?? "None"],
-                    ["Shipment", bill.shipment_reference ?? "None"],
-                    ["Billed earlier", formatNumber(bill.evidence?.prior_billed_weight ?? 0, " kg")],
+                    ...(bill.lines.length > 1 ? [["Covers", `${bill.lines.length} lorry receipts`] as [string, string]] : [
+                      ["Contract", bill.evidence?.chosen_contract?.id ?? "None"],
+                      ["Shipment", bill.shipment_reference ?? "None"],
+                      ["Billed earlier", formatNumber(bill.evidence?.prior_billed_weight ?? 0, " kg")],
+                    ] as Array<[string, string]>),
                     ["Decision", humanize(bill.decision)],
                   ]}
                 />
+                <div className="rounded-xl border border-slate-200 p-4 dark:border-white/10">
+                  <h3 className="mb-3 text-sm font-semibold">What to pay</h3>
+                  <SettlementSummary bill={bill} />
+                </div>
                 <div>
                   <h3 className="mb-2 text-sm font-semibold">Findings</h3>
                   <FindingsList findings={findings} />
@@ -249,7 +256,7 @@ function ReviewQueue({ state, onChanged, offset, onOffset, resetKey, filtered }:
                 {can("bills:review") ? (
                   <div className="border-t border-slate-200 pt-5 dark:border-white/10">
                     <ReviewPanel
-                      billId={bill.id}
+                      bill={bill}
                       onDone={() => {
                         const index = rows.findIndex((row) => row.id === bill.id);
                         setSelectedId(rows[index + 1]?.id ?? rows[index - 1]?.id ?? null);
@@ -304,7 +311,7 @@ function FailedList({ state, onChanged, offset, onOffset, resetKey }: ListProps)
         columns={[
           { key: "bill", header: "Invoice", render: (row) => <div><p className="font-semibold">{row.bill_number}</p><p className="text-xs text-slate-500">{row.carrier_name}</p></div> },
           { key: "date", header: "Received", hideOnMobile: true, render: (row) => formatRelative(row.created_at) },
-          { key: "issue", header: "Error", className: "max-w-[260px]", render: (row) => <IssueSummary issues={row.issues} /> },
+          { key: "issue", header: "Error", className: "max-w-[260px]", render: (row) => <IssueSummary issues={row.issues} count={row.issue_count} /> },
           { key: "amount", header: "Amount", align: "right", render: (row) => <span className="tabular-nums">{formatCurrency(row.total_amount, true)}</span> },
           {
             key: "action",

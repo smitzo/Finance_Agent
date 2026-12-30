@@ -242,7 +242,7 @@ export type BillQuery = {
 };
 
 export type MetricsQuery = { date_from?: string; date_to?: string; carrier_id?: string };
-export type BulkBillAction = "approve" | "dispute" | "reject" | "reaudit" | "delete";
+export type BulkBillAction = "approve" | "approve_payable" | "dispute" | "reject" | "reaudit" | "delete";
 export type BulkResult = {
   action: string;
   succeeded: number;
@@ -279,7 +279,7 @@ export const api = {
   // Bills
   bills: (query: BillQuery = {}) => request<Page<BillSummary>>("/freight-bills", { query }),
   /** Every bill matching the filters as CSV, streamed by the API (no row limit). */
-  exportBills: (query: BillQuery, layout: "invoices" | "payment" = "invoices") =>
+  exportBills: (query: BillQuery, layout: "invoices" | "payment" | "lines" = "invoices") =>
     request<Blob>("/freight-bills/export.csv", { query: { ...query, layout }, responseType: "blob", headers: { Accept: "text/csv" } }),
   bill: (id: string) => request<Bill>(`/freight-bills/${encodeURIComponent(id)}`),
   audit: (id: string) => request<AuditEvent[]>(`/freight-bills/${encodeURIComponent(id)}/audit`),

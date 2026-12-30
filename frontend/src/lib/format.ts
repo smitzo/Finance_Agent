@@ -67,9 +67,11 @@ export function formatDuration(seconds: number | null | undefined): string {
   return `${(seconds / 60).toFixed(1)}m`;
 }
 
+const ACRONYMS: Record<string, string> = { lr: "LR", bol: "BOL", gst: "GST", ftl: "FTL", fsc: "fuel surcharge" };
+
 export function humanize(value: string | null | undefined): string {
   if (!value) return "—";
-  const text = value.replaceAll("_", " ").toLowerCase();
+  const text = value.replaceAll("_", " ").toLowerCase().replace(/\b(lr|bol|gst|ftl|fsc)\b/g, (word) => ACRONYMS[word]);
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 

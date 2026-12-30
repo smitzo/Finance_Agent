@@ -23,7 +23,7 @@ export function ResolveDisputeModal({ bill, onClose, onResolved }: { bill: BillS
   useEffect(() => {
     if (bill) {
       setOutcome("credit_note");
-      setAmount(null);
+      setAmount(bill.payable_amount && bill.payable_amount < bill.total_amount ? bill.payable_amount : null);
       setNotes("");
     }
   }, [bill?.id]);
@@ -83,7 +83,7 @@ export function ResolveDisputeModal({ bill, onClose, onResolved }: { bill: BillS
             value={amount}
             onValueChange={setAmount}
             error={amount != null ? amountError : null}
-            hint={amount != null && !amountError ? `Recovers ${formatCurrency(bill.total_amount - amount, true)}.` : undefined}
+            hint={amount != null && !amountError ? `${amount === bill.payable_amount ? "The amount the audit supports. " : ""}Recovers ${formatCurrency(bill.total_amount - amount, true)}.` : undefined}
           />
         ) : null}
         <Textarea label="Notes" value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Credit note number, email reference, who agreed…" />

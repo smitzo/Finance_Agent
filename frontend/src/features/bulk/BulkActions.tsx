@@ -13,6 +13,11 @@ const BILL_ACTIONS: Record<BulkBillAction, { permission: Permission; icon: React
     icon: <CheckCircle2 className="h-3.5 w-3.5" />,
     spec: { label: "Approve", done: "approved", withNotes: true, description: "Invoices waiting for review are approved for payment. Others are skipped and listed afterwards." },
   },
+  approve_payable: {
+    permission: "bills:review",
+    icon: <CheckCircle2 className="h-3.5 w-3.5" />,
+    spec: { label: "Approve payable part", done: "approved for the payable part", withNotes: true, description: "Invoices waiting for review are approved for the amount the audit supports; the rest stays unpaid. Invoices payable in full, or not at all, are skipped." },
+  },
   dispute: {
     permission: "bills:review",
     icon: <Gavel className="h-3.5 w-3.5" />,

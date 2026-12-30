@@ -127,7 +127,7 @@ export function ShipmentDetailPage({ shipmentId }: { shipmentId: string }) {
               columns={[
                 { key: "bill", header: "Invoice", render: (row) => <span className="font-semibold">{row.bill_number}</span> },
                 { key: "date", header: "Date", render: (row) => formatDate(row.bill_date) },
-                { key: "amount", header: "Amount", align: "right", render: (row) => <span className="tabular-nums">{formatCurrency(row.total_amount, true)}</span> },
+                { key: "amount", header: "Amount", align: "right", render: (row) => <span className="tabular-nums">{formatCurrency(row.total_amount, true)}{row.line_count > 1 && row.on_shipment ? <span className="block text-xs text-slate-500 dark:text-zinc-400">{formatCurrency(row.on_shipment.amount_before_gst, true)} before GST for this shipment</span> : null}</span> },
                 { key: "status", header: "Status", render: (row) => <StatusBadge status={row.status} /> },
               ]}
               empty={<EmptyState compact title="Not invoiced yet" description="Invoices that reference this shipment appear here." />}

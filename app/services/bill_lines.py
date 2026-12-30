@@ -37,7 +37,7 @@ def has_line(*conditions):
     """Bills with at least one line matching; the bill's own shipment and lane may be empty."""
     return exists().where(
         FreightBillLine.tenant_id == FreightBill.tenant_id, FreightBillLine.freight_bill_id == FreightBill.id, *conditions,
-    )
+    ).correlate(FreightBill)  # also right in a query that joins the lines itself
 
 
 async def load_lines(db: AsyncSession, tenant_id: str, bill_id: str) -> list[FreightBillLine]:

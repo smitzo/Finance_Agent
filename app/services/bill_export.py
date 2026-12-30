@@ -17,9 +17,9 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
-from app.models.db_models import FreightBill
+from app.models.db_models import FreightBill, FreightBillLine
 from app.services.bill_views import bill_issues
 
 CHUNK_ROWS = 500
@@ -59,8 +59,15 @@ def _approved_at(fb: FreightBill) -> datetime | None:
 
 @dataclass(frozen=True)
 class ExportLayout:
+    """Columns read the bill, or the bill and one of its lines for a layout with a row per line."""
     filename: str
-    columns: tuple[tuple[str, Callable[[FreightBill], object]], ...]
+    columns: tuple[tuple[str, Callable[..., object]], ...]
+    per_line: bool = False
+
+
+def _line_notes(key: str) -> Callable[[FreightBill, FreightBillLine], str]:
+    """Reasons or missing records of a line's charges, each once."""
+    return lambda fb, line: "; ".join(dict.fromkeys(c[key] for c in line.charges or [] if c.get(key)))
 
 
 LAYOUTS = {
@@ -78,7 +85,33 @@ LAYOUTS = {
         ("decision", lambda fb: fb.decision),
         ("confidence_score", lambda fb: fb.confidence_score),
         ("top_issue", lambda fb: next((i["code"] for i in bill_issues(fb)), None)),
+        ("lorry_receipts", lambda fb: fb.line_count),
+        ("payable_amount", lambda fb: ((fb.evidence or {}).get("settlement") or {}).get("payable")),
     )),
+    "lines": ExportLayout("lorry-receipts", (
+        ("invoice_id", lambda fb, line: fb.id),
+        ("bill_number", lambda fb, line: fb.bill_number),
+        ("bill_date", lambda fb, line: fb.bill_date),
+        ("carrier_id", lambda fb, line: fb.carrier_id),
+        ("carrier_name", lambda fb, line: fb.carrier_name),
+        ("status", lambda fb, line: _status(fb)),
+        ("line_number", lambda fb, line: line.line_number),
+        ("lr_number", lambda fb, line: line.lr_number),
+        ("vehicle_number", lambda fb, line: line.vehicle_number),
+        ("shipment_reference", lambda fb, line: line.shipment_reference),
+        ("lane", lambda fb, line: line.lane),
+        ("billed_weight_kg", lambda fb, line: line.billed_weight_kg),
+        ("base_charge", lambda fb, line: line.base_charge),
+        ("fuel_surcharge", lambda fb, line: line.fuel_surcharge),
+        ("extra_charges", lambda fb, line: "; ".join(f"{e['type']}:{e['amount']:g}" for e in line.extra_charges or [])),
+        ("result", lambda fb, line: line.outcome),
+        ("payable_before_gst", lambda fb, line: line.payable_amount),
+        ("disputed_before_gst", lambda fb, line: line.disputed_amount),
+        ("held_before_gst", lambda fb, line: line.held_amount),
+        ("unverified_before_gst", lambda fb, line: line.unverified_amount),
+        ("reason", _line_notes("reason")),
+        ("missing_record", _line_notes("missing")),
+    ), per_line=True),
     "payment": ExportLayout("approved-for-payment", (
         ("invoice_id", lambda fb: fb.id),
         ("bill_number", lambda fb: fb.bill_number),
@@ -106,12 +139,15 @@ async def stream_bills_csv(session_factory, layout: ExportLayout, where: list, o
     """Header line, then rows in chunks, from a session of its own (the request's may be closed)."""
     yield _csv_text([[name for name, _ in layout.columns]])
     async with session_factory() as db:
-        result = await db.stream_scalars(
-            select(FreightBill).where(*where).order_by(*order_by).execution_options(yield_per=CHUNK_ROWS)
-        )
+        query = select(FreightBill)
+        if layout.per_line:
+            query = select(FreightBill, FreightBillLine).join(FreightBillLine, and_(
+                FreightBillLine.tenant_id == FreightBill.tenant_id, FreightBillLine.freight_bill_id == FreightBill.id))
+            order_by = (*order_by, FreightBillLine.line_number)
+        result = await db.stream(query.where(*where).order_by(*order_by).execution_options(yield_per=CHUNK_ROWS))
         chunk: list[list[object]] = []
-        async for fb in result:
-            chunk.append([_cell(read(fb)) for _, read in layout.columns])
+        async for row in result:
+            chunk.append([_cell(read(*row)) for _, read in layout.columns])
             if len(chunk) >= CHUNK_ROWS:
                 yield _csv_text(chunk)
                 chunk.clear()
