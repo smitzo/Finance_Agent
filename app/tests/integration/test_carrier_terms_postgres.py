@@ -116,3 +116,13 @@ async def test_a_bill_from_another_carrier_goes_to_a_person(workspace):
     result = await workspace.audit("SHP-B", 500, 12.0)  # right for CAR-A's contract, but CAR-B carried it
     assert (result["decision"], set(result["issues"])) == ("flag", {"SHIPMENT_CARRIER_MISMATCH"})
     assert "booked with Nilgiri Roadlines" in result["issues"]["SHIPMENT_CARRIER_MISMATCH"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_small_shipment_is_not_paid_twice(workspace):
+    await workspace.shipment("SHP-SMALL", [4])
+    first = await workspace.audit("SHP-SMALL", 4, 20.0)
+    again = await workspace.audit("SHP-SMALL", 4, 20.0)  # new invoice number
+    assert (first["decision"], first["issues"]) == ("auto_approve", {})
+    assert again["decision"] == "dispute"
+    assert "already billed" in again["issues"]["WEIGHT_MISMATCH"]["message"]

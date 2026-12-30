@@ -80,7 +80,7 @@ This guide identifies methods that define product behavior. Small serializers an
 - `check_total_amount`
 - `compute_confidence`
 
-These functions return structured `Finding` values and do not call external services. Money is compared in rupees: a difference within the configured absolute tolerance (₹1 by default, accepting either the exact or the rupee-rounded expected amount) matches; any larger overcharge is an error and any undercharge a warning. Weight allows `max(10 kg, 0.5%)` against delivered BOL weight minus weight billed on earlier bills. Full-truckload contracts are priced per truck (`rate_per_unit × ceil(weight / capacity)`).
+These functions return structured `Finding` values and do not call external services. Money is compared in rupees: a difference within the configured absolute tolerance (₹1 by default, accepting either the exact or the rupee-rounded expected amount) matches; any larger overcharge is an error and any undercharge a warning. Weight allows 2% (at least 1 kg, at most 10 kg), or 0.5% on loads over 2,000 kg, against delivered BOL weight minus weight billed on earlier bills. Full-truckload contracts are priced per truck (`rate_per_unit × ceil(weight / capacity)`).
 
 ## Graph methods
 

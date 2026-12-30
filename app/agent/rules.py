@@ -519,30 +519,59 @@ def check_gst(bill: dict, rate_row: dict | None) -> Finding:
     )
 
 
+def _weight_tolerance(weight: float) -> float:
+    """Allowed difference in kg: rounding on small loads, a flat cap on ordinary ones, a share of very large ones."""
+    small = max(settings.weight_rounding_tolerance_kg, weight * settings.weight_small_load_tolerance_pct / 100)
+    return round(max(min(settings.weight_abs_tolerance_kg, small), weight * settings.weight_pct_tolerance / 100), 3)
+
+
+def _claimed_twice(billed: float, remaining: float, prior_billed: float) -> bool:
+    """Earlier bills already cover most of this bill's weight, however small it is."""
+    return prior_billed > 0 and billed - remaining > billed / 2
+
+
+def _already_billed(billed: float, total: float, basis: str, prior_billed: float, prior_bill_ids: list[str] | None) -> Finding:
+    earlier = f" ({', '.join(prior_bill_ids)})" if prior_bill_ids else ""
+    remaining = max(0.0, total - prior_billed)
+    return Finding(
+        code="WEIGHT_MISMATCH",
+        severity="error",
+        message=(f"Shipment already billed: earlier bills{earlier} claim {prior_billed:g}kg of the {total:g}kg {basis}, "
+                 f"and this one bills {billed:g}kg more"),
+        detail={"billed_weight": billed, "bol_total": total, "prior_billed": prior_billed, "remaining": remaining,
+                "over_by": round(billed - remaining, 2), "prior_bill_ids": prior_bill_ids or []},
+    )
+
+
 def check_weight_vs_bol(
     bill: dict,
     bols: list[dict],
     prior_billed_weight: float = 0,
-    **kwargs,
+    prior_bill_ids: list[str] | None = None,
+    booked_weight: float | None = None,
 ) -> Finding:
     """
     Check billed weight against BOL weight not yet claimed by earlier bills.
 
     A bill may claim the remaining delivered weight or exactly one BOL (per-drop
-    billing). Billing more than the unclaimed weight is over-billing.
+    billing). Billing more than the unclaimed weight is over-billing. Without a
+    BOL the booked weight still shows whether the shipment was billed before.
     """
-    if "previously_billed_weight" in kwargs and not prior_billed_weight:
-        prior_billed_weight = kwargs["previously_billed_weight"]
-
     billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
+    prior_billed_weight = round(prior_billed_weight or 0.0, 3)
     bol_weights = [_num(b.get("actual_weight_kg")) or 0.0 for b in bols]
-    bol_total = sum(bol_weights)
+    bol_total = round(sum(bol_weights), 3)
 
     if not bols:
+        if booked_weight and _claimed_twice(billed_weight, max(0.0, booked_weight - prior_billed_weight), prior_billed_weight):
+            return _already_billed(billed_weight, booked_weight, "booked", prior_billed_weight, prior_bill_ids)
         return Finding(code="NO_BOL", severity="warn", message="No BOL found to validate weight")
 
-    remaining = max(0.0, bol_total - (prior_billed_weight or 0.0))
-    tolerance = max(settings.weight_abs_tolerance_kg, remaining * settings.weight_pct_tolerance / 100)
+    remaining = round(max(0.0, bol_total - prior_billed_weight), 3)
+    if _claimed_twice(billed_weight, remaining, prior_billed_weight):
+        return _already_billed(billed_weight, bol_total, "delivered", prior_billed_weight, prior_bill_ids)
+
+    tolerance = _weight_tolerance(bol_total)
     detail = {
         "billed_weight": billed_weight,
         "bol_total": bol_total,
@@ -550,7 +579,8 @@ def check_weight_vs_bol(
         "remaining": remaining,
     }
 
-    if abs(billed_weight - remaining) <= tolerance:
+    over = round(billed_weight - remaining, 3)
+    if abs(over) <= tolerance:
         return Finding(
             code="WEIGHT_MATCH",
             severity="ok",
@@ -558,7 +588,6 @@ def check_weight_vs_bol(
             detail=detail,
         )
 
-    over = billed_weight - remaining
     if over > tolerance:
         return Finding(
             code="WEIGHT_MISMATCH",
@@ -568,7 +597,7 @@ def check_weight_vs_bol(
         )
 
     for weight in bol_weights:
-        if abs(billed_weight - weight) <= max(settings.weight_abs_tolerance_kg, weight * settings.weight_pct_tolerance / 100):
+        if round(abs(billed_weight - weight), 3) <= _weight_tolerance(weight):
             return Finding(
                 code="WEIGHT_MATCH",
                 severity="ok",

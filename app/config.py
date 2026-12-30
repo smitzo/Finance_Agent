@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     charge_pct_tolerance: float = 0.1        # percent allowance on base charge
     rate_overcharge_tolerance_pct: float = 0.25
     weight_abs_tolerance_kg: float = 10.0
+    weight_small_load_tolerance_pct: float = 2.0
+    weight_rounding_tolerance_kg: float = 1.0
     weight_pct_tolerance: float = 0.5
 
     @field_validator("database_url", mode="before")

@@ -237,6 +237,8 @@ async def validate(state: AgentState) -> dict:
         bill,
         state.get("bols", []),
         state.get("prior_billed_weight", 0.0),
+        state.get("prior_bill_ids"),
+        (state.get("shipment") or {}).get("total_weight_kg"),
     )))
 
     audit = [{"event": "validation_complete", "finding_count": len(findings), "ts": _now()}]

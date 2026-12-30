@@ -1,11 +1,17 @@
-"""Terms real carrier contracts use: weight slabs and who carried the load."""
+"""Terms real carrier contracts use: weight slabs, who carried the load, and billing a shipment once."""
 
 import pytest
 from pydantic import ValidationError
 
 from app.agent import agent as agent_module
 from app.agent import llm_service
-from app.agent.rules import check_min_weight, check_shipment_carrier, pick_rate_row, shipment_weight
+from app.agent.rules import (
+    check_min_weight,
+    check_shipment_carrier,
+    check_weight_vs_bol,
+    pick_rate_row,
+    shipment_weight,
+)
 from app.api.records_routes import ContractIn
 from app.services.graph_service import _highest_rate_rows
 
@@ -134,3 +140,38 @@ def test_a_bill_from_another_carrier_is_an_error():
     finding = check_shipment_carrier({"id": "CAR-A", "name": "Konkan Roadways"}, shipment)
     assert (finding.code, finding.severity) == ("SHIPMENT_CARRIER_MISMATCH", "error")
     assert "booked with Nilgiri Roadlines, but Konkan Roadways billed it" in finding.message
+
+
+# Billing a shipment once
+
+def _weight(billed, delivered, prior=0.0, **extra):
+    return check_weight_vs_bol({"billed_weight_kg": billed}, [{"actual_weight_kg": w} for w in delivered], prior, **extra)
+
+
+@pytest.mark.parametrize("weight", [0.4, 4, 9.9, 60, 5000])
+def test_billing_a_shipment_again_is_caught_at_any_weight(weight):
+    finding = _weight(weight, [weight], prior=weight, prior_bill_ids=["FB-1"])
+    assert (finding.code, finding.severity) == ("WEIGHT_MISMATCH", "error")
+    assert "already billed" in finding.message and "FB-1" in finding.message
+
+
+def test_part_deliveries_billed_in_turn_are_not_repeats():
+    assert _weight(1, [99, 1], prior=99).severity == "ok"
+    assert _weight(51, [50, 50], prior=51).severity == "ok"  # both parts rounded up a little
+    assert _weight(80, [95.48, 80], prior=95.48).severity == "ok"
+
+
+@pytest.mark.parametrize("delivered,billed,severity", [
+    (40, 41, "ok"), (40, 41.01, "error"),        # 1 kg of rounding on a small load
+    (85, 86.7, "ok"), (85, 91.5, "error"),       # 2%
+    (1843, 1853, "ok"), (1843, 1853.1, "error"),  # at most 10 kg
+    (20000, 20100, "ok"), (20000, 20101, "error"),  # 0.5% of a very large load
+])
+def test_weight_tolerance_follows_the_size_of_the_load(delivered, billed, severity):
+    assert _weight(billed, [delivered]).severity == severity
+
+
+def test_a_repeat_is_caught_from_the_booked_weight_without_a_bol():
+    assert _weight(500, [], prior=500, booked_weight=500).severity == "error"
+    assert _weight(250, [], prior=250, booked_weight=500).code == "NO_BOL"
+    assert _weight(500, [], booked_weight=500).code == "NO_BOL"

@@ -29,7 +29,7 @@
 | FTL contract with kg bill | Use alternate kg rate when present; otherwise warn | `check_uom_mismatch` |
 | Multiple BOLs | Sum actual weight | `check_weight_vs_bol` |
 | Prior partial billing | Subtract the weight of bills ingested earlier on the shipment (not rejected) | PostgreSQL context plus weight rule |
-| Full re-bill after a partial | Later bill exceeds remaining delivered weight: error | `check_weight_vs_bol` |
+| Shipment billed again under a new number | Error at any weight once earlier bills cover most of the billed weight; without a BOL the booked weight is used | `check_weight_vs_bol` |
 | Two bills compete for the same delivered weight | The earlier-ingested claim wins; the later is held until a person rejects or withdraws one and re-audits the other | Ingestion order |
 | Missing BOL | Warning and confidence reduction | `check_weight_vs_bol` |
 | Overbilled weight | Hard error/dispute | Rule plus graph anomaly |
