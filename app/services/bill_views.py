@@ -16,14 +16,20 @@ def _status(fb: FreightBill) -> str:
 def bill_issues(fb: FreightBill) -> list[dict]:
     findings = (fb.evidence or {}).get("findings") or []
     issues = [
-        {"code": f.get("code"), "severity": f.get("severity"), "message": f.get("message")}
+        {"code": f.get("code"), "severity": f.get("severity"), "message": f.get("message"),
+         **({"line": f["line"]} if f.get("line") else {})}
         for f in findings
         if isinstance(f, dict) and f.get("severity") in ISSUE_SEVERITIES
     ]
     return sorted(issues, key=lambda i: _SEVERITY_ORDER.get(i["severity"], 9))
 
 
+# A long bill can have hundreds; lists show the worst, the bill itself shows all.
+SUMMARY_ISSUES = 20
+
+
 def bill_summary(fb: FreightBill) -> dict:
+    issues = bill_issues(fb)
     return {
         "id": fb.id,
         "carrier_id": fb.carrier_id,
@@ -40,7 +46,9 @@ def bill_summary(fb: FreightBill) -> dict:
         "decision": fb.decision,
         "confidence_score": fb.confidence_score,
         "risk_score": fb.risk_score,
-        "issues": bill_issues(fb),
+        "payable_amount": ((fb.evidence or {}).get("settlement") or {}).get("payable"),
+        "issues": issues[:SUMMARY_ISSUES],
+        "issue_count": len(issues),
         "reviewed_by": fb.reviewed_by,
         "resolution": fb.resolution,
         "created_at": fb.created_at,

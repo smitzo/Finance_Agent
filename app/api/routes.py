@@ -34,12 +34,12 @@ from app.auth import (
 )
 from app.config import get_settings
 from app.db.session import get_db
-from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
+from app.models.db_models import LINE_INPUT_FIELDS, AuditLog, FreightBill, FreightBillStatus
 from app.observability import current_correlation_id
 from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workflow
 from app.services.admin_data_service import clear_all_data
 from app.services.bill_export import LAYOUTS, stream_bills_csv
-from app.services.bill_lines import load_lines, mirror_single_line
+from app.services.bill_lines import line_values, load_lines, mirror_single_line, replace_lines
 from app.services.bill_views import bill_detail, bill_summary
 from app.services.checkpoint_cleanup import forget_threads
 from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
@@ -76,6 +76,27 @@ EDITABLE_STATUSES = {
 
 MAX_EXTRA_FIELDS = 20
 MAX_EXTRA_BYTES = 4000
+MAX_LINES_PER_BILL = 500
+
+
+class BillLineIn(BaseModel):
+    """One lorry receipt on a bill, before GST."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    lr_number: str | None = Field(default=None, max_length=60)
+    vehicle_number: str | None = Field(default=None, max_length=20)
+    shipment_reference: str | None = None
+    lane: str = Field(min_length=3, max_length=30)
+    billed_weight_kg: float = Field(gt=0, allow_inf_nan=False)
+    rate_per_kg: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    billing_unit: str = Field(default="kg", min_length=1, max_length=20)
+    base_charge: float = Field(ge=0, allow_inf_nan=False)
+    fuel_surcharge: float = Field(default=0, ge=0, allow_inf_nan=False)
+    extra_charges: list[ExtraCharge] | None = Field(default=None, max_length=20)
+
+
+# A one-line bill may send these on the bill itself; the first four are then required.
+REQUIRED_LINE_FIELDS = ("lane", "billed_weight_kg", "base_charge", "fuel_surcharge")
 
 
 class FreightBillIn(BaseModel):
@@ -88,16 +109,33 @@ class FreightBillIn(BaseModel):
     carrier_name: str = Field(min_length=1, max_length=200)
     bill_number: str = Field(min_length=1, max_length=100)
     bill_date: str = Field(min_length=10, max_length=20)
+    lines: list[BillLineIn] | None = Field(default=None, min_length=1, max_length=MAX_LINES_PER_BILL,
+                                           description="One entry per lorry receipt. Leave out for a bill with one, "
+                                                       "and send its fields on the bill.")
+    lr_number: str | None = Field(default=None, max_length=60)
+    vehicle_number: str | None = Field(default=None, max_length=20)
     shipment_reference: str | None = None
-    lane: str = Field(min_length=3, max_length=30)
-    billed_weight_kg: float = Field(gt=0)
+    lane: str | None = Field(default=None, min_length=3, max_length=30)
+    billed_weight_kg: float | None = Field(default=None, gt=0)
     rate_per_kg: float | None = Field(default=None, gt=0)
     billing_unit: str = Field(default="kg", min_length=1, max_length=20)
-    base_charge: float = Field(ge=0)
-    fuel_surcharge: float = Field(ge=0)
+    base_charge: float | None = Field(default=None, ge=0)
+    fuel_surcharge: float | None = Field(default=None, ge=0)
     extra_charges: list[ExtraCharge] | None = Field(default=None, max_length=20)
     gst_amount: float = Field(ge=0)
     total_amount: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def lines_or_line_fields(self) -> "FreightBillIn":
+        if self.lines:
+            both = sorted(f for f in self.model_fields_set & set(LINE_INPUT_FIELDS) if getattr(self, f) is not None)
+            if both:
+                raise ValueError(f"Send {', '.join(both)} on each line, not on the bill, when the bill has lines")
+        else:
+            missing = [f for f in REQUIRED_LINE_FIELDS if getattr(self, f) is None]
+            if missing:
+                raise ValueError(f"{', '.join(missing)} required (or send lines)")
+        return self
 
     @model_validator(mode="after")
     def bound_extra_fields(self) -> "FreightBillIn":
@@ -119,7 +157,8 @@ class FreightBillIn(BaseModel):
 
 
 class ReviewDecisionIn(BaseModel):
-    reviewer_decision: Literal["approve", "dispute", "reject"]
+    # approve_payable pays the amount the audit supports and leaves the rest unpaid.
+    reviewer_decision: Literal["approve", "approve_payable", "dispute", "reject"]
     reviewer_notes: str | None = Field(default=None, max_length=4000)
 
 
@@ -130,6 +169,10 @@ class FreightBillPatch(BaseModel):
     carrier_name: str | None = Field(default=None, min_length=1, max_length=200)
     bill_number: str | None = Field(default=None, min_length=1, max_length=100)
     bill_date: str | None = None
+    lines: list[BillLineIn] | None = Field(default=None, min_length=1, max_length=MAX_LINES_PER_BILL,
+                                           description="Replaces every line of the bill")
+    lr_number: str | None = Field(default=None, max_length=60)
+    vehicle_number: str | None = Field(default=None, max_length=20)
     shipment_reference: str | None = None
     lane: str | None = Field(default=None, min_length=3, max_length=30)
     billed_weight_kg: float | None = Field(default=None, gt=0)
@@ -177,6 +220,10 @@ async def _ingest_one_bill(
         }
 
     bill_data = payload.model_dump()
+    if bill_data["lines"] is None:
+        bill_data["lines"] = [{field: bill_data[field] for field in LINE_INPUT_FIELDS}]
+    for field in LINE_INPUT_FIELDS:
+        bill_data.pop(field)
     bill_data["id"] = bill_id
     bill_data["tenant_id"] = tenant_id
     if not is_supported_workflow(bill_data["workflow_type"]):
@@ -226,7 +273,7 @@ async def _ingest_one_bill(
                 f"for carrier (existing id={duplicate.id})"
             ),
         }
-    extra_keys = sorted(bill_data.keys() - INGEST_ALLOWED_FIELDS)
+    extra_keys = sorted(bill_data.keys() - INGEST_ALLOWED_FIELDS - {"lines"})
     logger.info("[%s] Ingest request received (extra_keys=%s)", bill_id, extra_keys)
 
     correlation_id = current_correlation_id()
@@ -545,6 +592,10 @@ async def get_freight_bill(
     return bill_detail(await _tenant_bill(db, tenant_id, bill_id), await load_lines(db, tenant_id, bill_id))
 
 
+# On the line only; everything else a one-line bill's line has is on the bill too.
+RECEIPT_FIELDS = {"lr_number", "vehicle_number"}
+
+
 def _comparable(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
 
@@ -566,11 +617,23 @@ async def correct_freight_bill(
         )
     requested = payload.model_dump(exclude_unset=True)
     note = requested.pop("note", None)
+    new_lines = [line.model_dump() for line in payload.lines or []]
+    requested.pop("lines", None)
+    lines = await load_lines(db, tenant_id, bill_id)
+    line_fields = sorted(requested.keys() & set(LINE_INPUT_FIELDS))
+    if line_fields and (new_lines or len(lines) > 1):
+        raise HTTPException(status_code=422, detail=f"Send {', '.join(line_fields)} inside lines: this bill has several")
     changes = {}
+    if new_lines:
+        old_lines = [line_values(line) for line in lines]
+        changed = [n for n in range(1, max(len(old_lines), len(new_lines)) + 1)
+                   if old_lines[n - 1:n] != new_lines[n - 1:n]]
+        if changed:
+            changes["lines"] = {"from": f"{len(old_lines)} lines", "to": f"{len(new_lines)} lines", "changed": changed}
     for field, value in requested.items():
-        if value is None and field not in {"carrier_id", "shipment_reference", "rate_per_kg"}:
+        if value is None and field not in {"carrier_id", "shipment_reference", "rate_per_kg", "lr_number", "vehicle_number"}:
             continue
-        old = getattr(fb, field)
+        old = getattr(lines[0] if field in RECEIPT_FIELDS and lines else fb, field, None)
         if field == "extra_charges":
             old = old or []
         if _comparable(old) != _comparable(value):
@@ -593,9 +656,11 @@ async def correct_freight_bill(
             reason="bill_edited", changes={**changes, **({"note": note} if note else {})},
         )
         for field, change in changes.items():
-            setattr(fb, field, change["to"])
-        lines = await load_lines(db, tenant_id, bill_id)
-        if lines:
+            if field != "lines":
+                setattr(lines[0] if field in RECEIPT_FIELDS else fb, field, change["to"])
+        if "lines" in changes:
+            lines = await replace_lines(db, fb, new_lines)
+        elif len(lines) == 1:
             mirror_single_line(fb, lines[0])
         fb.approved_amount = None
         fb.resolution = fb.resolution_notes = fb.resolved_by = fb.resolved_at = None
@@ -797,7 +862,7 @@ class BulkBillsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     ids: list[str] = Field(min_length=1, max_length=MAX_BULK_ACTION_IDS)
-    action: Literal["approve", "dispute", "reject", "reaudit", "delete"]
+    action: Literal["approve", "approve_payable", "dispute", "reject", "reaudit", "delete"]
     notes: str | None = Field(default=None, max_length=4000)
 
 

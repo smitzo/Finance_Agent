@@ -20,9 +20,10 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from app.agent.checkpoint import delete_thread, get_agent
 from app.config import get_settings
 from app.db.session import AsyncSessionLocal
-from app.models.db_models import AuditLog, FreightBill, FreightBillStatus
+from app.models.db_models import AuditLog, FreightBill, FreightBillLine, FreightBillStatus
+from app.services.bill_lines import line_values, load_lines
 from app.services.freight_service import INGEST_ALLOWED_FIELDS, get_bill, persist_result
-from app.services.graph_service import get_graph_service
+from app.services.graph_service import bill_properties, get_graph_service
 from app.services.scoring_policy import active_policy
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,10 @@ def _initial_state(bill_id: str, tenant_id: str, bill: dict) -> dict:
         "prior_billed_weight": 0.0,
         "prior_bill_ids": [],
         "prior_extra_charges": {},
+        "prior_lines": [],
+        "lr_billed_on": [],
+        "lines": [],
+        "settlement": None,
         "existing_bill_ids": [],
         "graph_anomalies": [],
         "findings": [],
@@ -68,8 +73,8 @@ def _initial_state(bill_id: str, tenant_id: str, bill: dict) -> dict:
     }
 
 
-def bill_payload(fb: FreightBill) -> dict:
-    """The bill as the agent sees it: ingest fields plus preserved extra fields."""
+def bill_payload(fb: FreightBill, lines: list[FreightBillLine] | None = None) -> dict:
+    """The bill as the agent sees it: ingest fields, its lines, plus preserved extra fields."""
     data = {}
     for key in INGEST_ALLOWED_FIELDS:
         value = getattr(fb, key, None)
@@ -77,6 +82,8 @@ def bill_payload(fb: FreightBill) -> dict:
             value = float(value)
         data[key] = value
     extra = (fb.evidence or {}).get("payload_extra_fields") or {}
+    if lines:
+        data["lines"] = [{"line_number": line.line_number, **line_values(line)} for line in lines]
     return {**extra, **data}
 
 
@@ -169,7 +176,7 @@ async def process_agent_for_bill(
             if fb is None:
                 logger.warning("Agent run skipped: bill disappeared after claim")
                 return "skipped"
-            bill = bill_payload(fb)
+            bill = bill_payload(fb, await load_lines(db, tenant_id, bill_id))
             policy_snapshot = fb.evidence["scoring_policy"]
             fb.correlation_id = correlation_id
             await db.commit()
@@ -178,7 +185,7 @@ async def process_agent_for_bill(
             graph_service = get_graph_service()
             async with AsyncSessionLocal() as db:
                 await graph_service.ensure_built(db, tenant_id)
-            await graph_service.add_freight_bill(tenant_id, bill_id, {**bill, "id": bill_id})
+            await graph_service.add_freight_bill(tenant_id, bill_id, bill_properties({**bill, "id": bill_id}))
         except Exception as exc:
             logger.warning("Graph projection update failed: %s", exc)
 

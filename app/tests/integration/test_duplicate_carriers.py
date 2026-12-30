@@ -194,6 +194,12 @@ async def test_duplicate_lookup_can_use_the_normalized_number_index(tenant):
         FreightBill.tenant_id == tenant_id, normalized_bill_number_column() == "INV77",
     ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     async with AsyncSessionLocal() as db:
-        await db.execute(text("SET LOCAL enable_seqscan = off"))
+        # On a nearly empty table every index costs the same; a real workspace has thousands. Rolled back.
+        await db.execute(text(
+            "INSERT INTO freight_bills (tenant_id, id, workflow_type, carrier_name, bill_number, status) "
+            "SELECT :tenant, 'PLAN-' || n, 'freight_audit', 'C', 'INV/' || n, 'approved' FROM generate_series(1, 3000) n"
+        ), {"tenant": tenant_id})
+        await db.execute(text("ANALYZE freight_bills"))
         plan = "\n".join((await db.execute(text(f"EXPLAIN {statement}"))).scalars())
+        await db.rollback()
     assert "ix_freight_bills_tenant_bill_number_norm" in plan

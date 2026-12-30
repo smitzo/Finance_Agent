@@ -109,12 +109,12 @@ async def test_prior_weight_and_duplicates_follow_ingestion_order(tenant):
         ctx_dup = await load_audit_context(db, tenant_id, dup, {"shipment_reference": f"{scope}-SHP", "bill_number": "krw-25-26-00123", "lane": "DEL-BOM"}, f"{scope}-CAR")
         ctx_second = await load_audit_context(db, tenant_id, second, {"shipment_reference": f"{scope}-SHP", "bill_number": "KRW/25-26/00125", "lane": "DEL-BOM"}, f"{scope}-CAR")
 
-    assert ctx_first.prior_billed_weight == 0 and ctx_first.duplicate_bill_ids == []
-    assert ctx_rebill.prior_bill_ids == [first] and ctx_rebill.prior_billed_weight == 600
+    assert ctx_first.lines[0].prior_billed_weight == 0 and ctx_first.duplicate_bill_ids == []
+    assert ctx_rebill.lines[0].prior_bill_ids == [first] and ctx_rebill.lines[0].prior_billed_weight == 600
     assert ctx_dup.duplicate_bill_ids == [first]
-    assert ctx_second.prior_billed_weight == 1600  # rejected bills never count
-    assert [c["id"] for c in ctx_first.contracts] == [f"{scope}-CC"]
-    assert len(ctx_first.bols) == 2
+    assert ctx_second.lines[0].prior_billed_weight == 1600  # rejected bills never count
+    assert [c["id"] for c in ctx_first.lines[0].contracts] == [f"{scope}-CC"]
+    assert len(ctx_first.lines[0].bols) == 2
 
 
 @pytest.mark.asyncio

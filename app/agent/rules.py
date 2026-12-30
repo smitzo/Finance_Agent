@@ -98,7 +98,7 @@ def carrier_name_key(name: str | None) -> str:
     return " ".join(w for w in words if w not in _LEGAL_WORDS)
 
 
-def _num(value: object) -> float | None:
+def as_number(value: object) -> float | None:
     if value is None or value == "":
         return None
     try:
@@ -122,7 +122,7 @@ def _rupee_diff(billed: float, expected: float) -> float:
     return rounded if abs(rounded) < abs(exact) else exact
 
 
-def _charge_tolerance(expected: float) -> float:
+def charge_tolerance(expected: float) -> float:
     return max(settings.charge_abs_tolerance, expected * settings.charge_pct_tolerance / 100)
 
 
@@ -133,7 +133,7 @@ def _is_ftl(rate_row: dict) -> bool:
 
 
 def _contract_rate_per_kg(rate_row: dict) -> float | None:
-    return _num(rate_row.get("rate_per_kg")) or _num(rate_row.get("alternate_rate_per_kg"))
+    return as_number(rate_row.get("rate_per_kg")) or as_number(rate_row.get("alternate_rate_per_kg"))
 
 
 # Weight slabs
@@ -148,17 +148,17 @@ def shipment_weight(bill: dict, shipment: dict | None, bols: list[dict] | None) 
     Until a shipment is fully delivered, the booked weight counts too, so the
     first part delivery is not priced as a small load.
     """
-    delivered = sum(_num(b.get("actual_weight_kg")) or 0.0 for b in bols or [])
-    booked = _num((shipment or {}).get("total_weight_kg")) or 0.0
+    delivered = sum(as_number(b.get("actual_weight_kg")) or 0.0 for b in bols or [])
+    booked = as_number((shipment or {}).get("total_weight_kg")) or 0.0
     if delivered and (shipment or {}).get("status") == "delivered":
         return round(delivered, 3)
-    return round(max(delivered, booked), 3) or _num(bill.get("billed_weight_kg")) or 0.0
+    return round(max(delivered, booked), 3) or as_number(bill.get("billed_weight_kg")) or 0.0
 
 
 def volumetric_weight(shipment: dict | None, contract: dict | None) -> float | None:
     """Weight by size, when the contract charges it and we recorded the shipment's volume."""
-    volume = _num((shipment or {}).get("volume_m3"))
-    divisor = _num((contract or {}).get("volumetric_divisor"))
+    volume = as_number((shipment or {}).get("volume_m3"))
+    divisor = as_number((contract or {}).get("volumetric_divisor"))
     return round(volume * 1_000_000 / divisor, 2) if volume and divisor else None
 
 
@@ -168,7 +168,7 @@ def rating_weight(bill: dict, shipment: dict | None, bols: list[dict] | None, co
 
 
 def _slab_start(row: dict) -> float:
-    return _num(row.get("min_weight_kg")) or 0.0
+    return as_number(row.get("min_weight_kg")) or 0.0
 
 
 def pick_rate_row(rows: list[dict], weight: float) -> dict | None:
@@ -182,7 +182,7 @@ def pick_rate_row(rows: list[dict], weight: float) -> dict | None:
     if not reached:
         return ordered[0] if len(ordered) == 1 else None
     row = reached[-1]
-    end = _num(row.get("max_weight_kg"))
+    end = as_number(row.get("max_weight_kg"))
     if end is None or weight <= end:
         return row
     following = ordered[len(reached)] if len(reached) < len(ordered) else None
@@ -192,7 +192,7 @@ def pick_rate_row(rows: list[dict], weight: float) -> dict | None:
 
 
 def weight_range(row: dict) -> str:
-    start, end = _slab_start(row), _num(row.get("max_weight_kg"))
+    start, end = _slab_start(row), as_number(row.get("max_weight_kg"))
     return f"{start:g}-{end:g} kg" if end is not None else f"{start:g} kg and above"
 
 
@@ -258,6 +258,18 @@ def check_shipment_carrier(carrier: dict, shipment: dict) -> Finding:
     )
 
 
+def check_lorry_receipt(lr_number: str, billed_on: list[str]) -> Finding | None:
+    """A receipt billed before. Asked only when no shipment record can settle it by weight."""
+    if not billed_on:
+        return None
+    return Finding(
+        code="LR_ALREADY_BILLED",
+        severity="error",
+        message=f"Lorry receipt {lr_number} is already billed on {', '.join(billed_on)}",
+        detail={"lr_number": lr_number, "billed_on": billed_on},
+    )
+
+
 def check_contract_active(contract: dict | None, bill_date: str) -> Finding:
     if not contract:
         return Finding(
@@ -307,7 +319,7 @@ def check_contract_active(contract: dict | None, bill_date: str) -> Finding:
 def check_rate(bill: dict, rate_row: dict, bill_date: str) -> Finding:
     """Compare the billed per-kg rate with the contracted rate."""
     contracted_rate = _contract_rate_per_kg(rate_row)
-    billed_rate = _num(bill.get("rate_per_kg"))
+    billed_rate = as_number(bill.get("rate_per_kg"))
 
     if billed_rate is None:
         if _is_ftl(rate_row):
@@ -352,7 +364,7 @@ def check_min_weight(bill: dict, rate_row: dict, weight: float | None = None) ->
 
     ``weight`` is the shipment's weight; without it the billed weight is used.
     """
-    min_weight = _num(rate_row.get("min_weight_kg"))
+    min_weight = as_number(rate_row.get("min_weight_kg"))
     if min_weight is None:
         return Finding(
             code="MIN_WEIGHT_NOT_APPLICABLE",
@@ -360,7 +372,7 @@ def check_min_weight(bill: dict, rate_row: dict, weight: float | None = None) ->
             message="No minimum weight constraint on selected rate row",
         )
 
-    billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
+    billed_weight = as_number(bill.get("billed_weight_kg")) or 0.0
     subject = "Billed weight" if weight is None or weight == billed_weight else "Shipment weight"
     weight = billed_weight if weight is None else weight
     detail = {"billed_weight": billed_weight, "shipment_weight": weight, "min_weight_kg": min_weight}
@@ -380,7 +392,7 @@ def check_min_weight(bill: dict, rate_row: dict, weight: float | None = None) ->
     )
 
 
-def _fsc_percent(rate_row: dict, bill_date: str) -> tuple[float, str]:
+def fuel_percent(rate_row: dict, bill_date: str) -> tuple[float, str]:
     revised_on = parse_bill_date(rate_row.get("revised_on")) if rate_row.get("revised_on") else None
     bd = parse_bill_date(bill_date)
     if revised_on and bd and bd >= revised_on:
@@ -391,9 +403,9 @@ def _fsc_percent(rate_row: dict, bill_date: str) -> tuple[float, str]:
 
 def check_fuel_surcharge(bill: dict, rate_row: dict, bill_date: str) -> Finding:
     """Check fuel surcharge against the revision-aware contracted percentage."""
-    base = _num(bill.get("base_charge")) or 0.0
-    billed_fsc = _num(bill.get("fuel_surcharge")) or 0.0
-    fsc_pct, source = _fsc_percent(rate_row, bill_date)
+    base = as_number(bill.get("base_charge")) or 0.0
+    billed_fsc = as_number(bill.get("fuel_surcharge")) or 0.0
+    fsc_pct, source = fuel_percent(rate_row, bill_date)
 
     expected_fsc = _money(base * fsc_pct / 100)
     diff = _rupee_diff(billed_fsc, expected_fsc)
@@ -421,14 +433,14 @@ def check_fuel_surcharge(bill: dict, rate_row: dict, bill_date: str) -> Finding:
 
 def expected_base_charge(bill: dict, rate_row: dict) -> tuple[float | None, dict]:
     """Return the contracted base charge for the billed weight, or None when unknown."""
-    weight = _num(bill.get("billed_weight_kg")) or 0.0
-    min_charge = _num(rate_row.get("min_charge")) or 0.0
+    weight = as_number(bill.get("billed_weight_kg")) or 0.0
+    min_charge = as_number(rate_row.get("min_charge")) or 0.0
     billing_unit = str(bill.get("billing_unit") or "kg").upper()
     per_kg = _contract_rate_per_kg(rate_row)
-    truck_price = _num(rate_row.get("rate_per_unit"))
+    truck_price = as_number(rate_row.get("rate_per_unit"))
 
     if truck_price and (billing_unit == "FTL" or per_kg is None):
-        capacity = _num(rate_row.get("unit_capacity_kg"))
+        capacity = as_number(rate_row.get("unit_capacity_kg"))
         trucks = max(1, math.ceil(weight / capacity)) if capacity and weight else 1
         return max(truck_price * trucks, min_charge), {"basis": "FTL", "trucks": trucks, "truck_price": truck_price}
     if per_kg is None:
@@ -439,7 +451,7 @@ def expected_base_charge(bill: dict, rate_row: dict) -> tuple[float | None, dict
 def check_base_charge(bill: dict, rate_row: dict) -> Finding:
     """Check base charge = contracted price for the billed weight (respecting minimum charge)."""
     expected, basis = expected_base_charge(bill, rate_row)
-    billed = _num(bill.get("base_charge")) or 0.0
+    billed = as_number(bill.get("base_charge")) or 0.0
     if expected is None:
         return Finding(
             code="BASE_CHARGE_UNKNOWN",
@@ -449,7 +461,7 @@ def check_base_charge(bill: dict, rate_row: dict) -> Finding:
     expected = _money(expected)
     diff = billed - expected
     detail = {"billed": billed, "expected": expected, **basis}
-    if abs(diff) <= _charge_tolerance(expected):
+    if abs(diff) <= charge_tolerance(expected):
         return Finding(
             code="BASE_CHARGE_MATCH",
             severity="ok",
@@ -471,36 +483,47 @@ def check_base_charge(bill: dict, rate_row: dict) -> Finding:
 
 
 def extra_charges_total(bill: dict) -> float:
-    return _money(sum(_num(extra.get("amount")) or 0.0 for extra in bill.get("extra_charges") or []))
+    return _money(sum(as_number(extra.get("amount")) or 0.0 for extra in bill.get("extra_charges") or []))
+
+
+def agreed_extras(
+    bill: dict, contract: dict, shipment: dict | None = None, prior_extra_charges: dict[str, float] | None = None,
+) -> list[tuple[str, float, float, str, str | None]]:
+    """(type, billed, payable, why no more is payable, missing record) for each extra on the bill.
+
+    Each extra is payable up to the agreed amount per shipment, across all its
+    bills. Unless the contract says it always applies, the shipment must record
+    that the service was used.
+    """
+    billed: dict[str, float] = {}
+    for extra in bill.get("extra_charges") or []:
+        billed[extra["type"]] = _money(billed.get(extra["type"], 0.0) + (as_number(extra.get("amount")) or 0.0))
+    terms = {term["type"]: term for term in contract.get("extra_charges") or []}
+    used = (shipment or {}).get("extra_services") or []
+    results = []
+    for kind, amount in billed.items():
+        term, already = terms.get(kind), _money((prior_extra_charges or {}).get(kind, 0.0))
+        agreed = as_number(term.get("amount")) or 0.0 if term else 0.0
+        if term is None:
+            results.append((kind, amount, 0.0, "not agreed in the contract", None))
+        elif not term.get("always") and kind not in used:
+            results.append((kind, amount, 0.0, "agreed, but the shipment does not record this service",
+                            f"Shipment record of the {kind} service"))
+        else:
+            reason = f"above the agreed ₹{agreed:g} per shipment" + (f" (₹{already:g} already billed)" if already else "")
+            results.append((kind, amount, max(0.0, _money(agreed - already)), reason, None))
+    return results
 
 
 def check_extra_charges(
     bill: dict, contract: dict, shipment: dict | None = None, prior_extra_charges: dict[str, float] | None = None,
 ) -> Finding | None:
-    """Each extra is payable up to the agreed amount per shipment, across all its bills.
-
-    Unless the contract says it always applies, the shipment must record that the
-    service was used. Returns None when the bill has no extra charges.
-    """
-    billed: dict[str, float] = {}
-    for extra in bill.get("extra_charges") or []:
-        billed[extra["type"]] = _money(billed.get(extra["type"], 0.0) + (_num(extra.get("amount")) or 0.0))
-    if not billed:
+    """Extras beyond the agreement (see ``agreed_extras``). None when the bill has no extra charges."""
+    extras = agreed_extras(bill, contract, shipment, prior_extra_charges)
+    if not extras:
         return None
-
-    terms = {term["type"]: term for term in contract.get("extra_charges") or []}
-    used = (shipment or {}).get("extra_services") or []
     problems, overcharge = [], 0.0
-    for kind, amount in billed.items():
-        term, already = terms.get(kind), _money((prior_extra_charges or {}).get(kind, 0.0))
-        agreed = _num(term.get("amount")) or 0.0 if term else 0.0
-        if term is None:
-            payable, reason = 0.0, "not agreed in the contract"
-        elif not term.get("always") and kind not in used:
-            payable, reason = 0.0, "agreed, but the shipment does not record this service"
-        else:
-            payable = max(0.0, agreed - already)
-            reason = f"above the agreed ₹{agreed:g} per shipment" + (f" (₹{already:g} already billed)" if already else "")
+    for kind, amount, payable, reason, _ in extras:
         excess = _money(amount - payable)
         if excess > settings.charge_abs_tolerance:
             overcharge += excess
@@ -510,13 +533,14 @@ def check_extra_charges(
             code="EXTRA_CHARGE_MISMATCH",
             severity="error",
             message=f"Extra charges: {'; '.join(problems)}",
-            detail={"billed": billed, "agreed": {k: t.get("amount") for k, t in terms.items()},
-                    "services_recorded": used, "overcharge": _money(overcharge)},
+            detail={"billed": {kind: amount for kind, amount, *_ in extras},
+                    "agreed": {t["type"]: t.get("amount") for t in contract.get("extra_charges") or []},
+                    "services_recorded": (shipment or {}).get("extra_services") or [], "overcharge": _money(overcharge)},
         )
     return Finding(
         code="EXTRA_CHARGES_MATCH",
         severity="ok",
-        message=f"Extra charges match the contract: {', '.join(f'{k} ₹{v:g}' for k, v in billed.items())}",
+        message=f"Extra charges match the contract: {', '.join(f'{kind} ₹{amount:g}' for kind, amount, *_ in extras)}",
     )
 
 
@@ -528,8 +552,8 @@ def _gst_rate_ended_on(rate: float | None, bill_date: date | None) -> date | Non
 
 def check_gst(bill: dict, rate_row: dict | None) -> Finding:
     """Validate GST against the contracted rate or the GTA/courier rates in force on the bill date."""
-    taxable = (_num(bill.get("base_charge")) or 0.0) + (_num(bill.get("fuel_surcharge")) or 0.0) + extra_charges_total(bill)
-    gst = _num(bill.get("gst_amount")) or 0.0
+    taxable = (as_number(bill.get("base_charge")) or 0.0) + (as_number(bill.get("fuel_surcharge")) or 0.0) + extra_charges_total(bill)
+    gst = as_number(bill.get("gst_amount")) or 0.0
     if gst == 0:
         return Finding(
             code="GST_REVERSE_CHARGE",
@@ -539,7 +563,7 @@ def check_gst(bill: dict, rate_row: dict | None) -> Finding:
     if taxable <= 0:
         return Finding(code="GST_UNVERIFIABLE", severity="warn", message="GST charged on a zero taxable value")
 
-    contracted = _num((rate_row or {}).get("gst_percent"))
+    contracted = as_number((rate_row or {}).get("gst_percent"))
     effective_pct = gst / taxable * 100
     bill_date = parse_bill_date(bill.get("bill_date"))
     contract_rate_ended = _gst_rate_ended_on(contracted, bill_date)
@@ -603,7 +627,7 @@ def _already_billed(billed: float, total: float, basis: str, prior_billed: float
         message=(f"Shipment already billed: earlier bills{earlier} claim {prior_billed:g}kg of the {total:g}kg {basis}, "
                  f"and this one bills {billed:g}kg more"),
         detail={"billed_weight": billed, "bol_total": total, "prior_billed": prior_billed, "remaining": remaining,
-                "over_by": round(billed - remaining, 2), "prior_bill_ids": prior_bill_ids or []},
+                "over_by": round(billed - remaining, 2), "prior_bill_ids": prior_bill_ids or [], "already_billed": True},
     )
 
 
@@ -625,7 +649,7 @@ def check_weight_vs_bol(
     instead when it is greater.
     """
     finding = _check_weight(bill, bols, prior_billed_weight, prior_bill_ids, booked_weight)
-    delivered = sum(_num(b.get("actual_weight_kg")) or 0.0 for b in bols)
+    delivered = sum(as_number(b.get("actual_weight_kg")) or 0.0 for b in bols)
     if finding.severity == "error" and volumetric and volumetric > delivered:
         return _check_weight(bill, bols, prior_billed_weight, prior_bill_ids, booked_weight, volumetric)
     return finding
@@ -639,9 +663,9 @@ def _check_weight(
     booked_weight: float | None,
     volumetric: float | None = None,
 ) -> Finding:
-    billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
+    billed_weight = as_number(bill.get("billed_weight_kg")) or 0.0
     prior_billed_weight = round(prior_billed_weight or 0.0, 3)
-    bol_weights = [_num(b.get("actual_weight_kg")) or 0.0 for b in bols]
+    bol_weights = [as_number(b.get("actual_weight_kg")) or 0.0 for b in bols]
     bol_total = round(volumetric or sum(bol_weights), 3)
     basis, source = ("volumetric", "volumetric") if volumetric else ("delivered", "BOL")
 
@@ -727,10 +751,10 @@ def check_uom_mismatch(bill: dict, rate_row: dict) -> Finding:
 
 def check_total_amount(bill: dict) -> Finding:
     """Verify total = base + fuel + extra charges + GST to the rupee."""
-    base = _num(bill.get("base_charge")) or 0.0
-    fsc = _num(bill.get("fuel_surcharge")) or 0.0
-    gst = _num(bill.get("gst_amount")) or 0.0
-    total = _num(bill.get("total_amount")) or 0.0
+    base = as_number(bill.get("base_charge")) or 0.0
+    fsc = as_number(bill.get("fuel_surcharge")) or 0.0
+    gst = as_number(bill.get("gst_amount")) or 0.0
+    total = as_number(bill.get("total_amount")) or 0.0
     extras = extra_charges_total(bill)
     expected = _money(base + fsc + extras + gst)
     if abs(total - expected) <= settings.total_abs_tolerance:

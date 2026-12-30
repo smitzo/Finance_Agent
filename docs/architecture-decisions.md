@@ -138,6 +138,12 @@ An extra charge needs two facts: the contract agreed an amount, and the shipment
 
 A transporter's bill may cover a whole month, so each lorry receipt is a row in `freight_bill_lines` with its own shipment, weight and charges. GST and the total stay on the bill, where the transporter charges them. The bill's own charge and weight columns remain as the sum of its lines, which keeps lists, exports and metrics to one table; shipment and lane are filled on the bill only when every line shares them. The model's constructor always creates the lines, so no writer can store a bill without one.
 
+## A finding says what is wrong, a settlement says what to pay
+
+Finance needs an amount, not only a verdict. Each charge is placed as payable, disputed (above what was agreed), held (already billed, or another carrier's trip) or unverified (a named record is missing), and the four add up to the bill to the paisa. Weight not delivered, fuel on an overbilled base and GST on both are cut together, which a list of findings cannot show.
+
+A long bill is judged by its weakest line rather than by adding up penalties, so forty lines with one warning each are treated like one. When lines disagree a person decides, and may approve the payable part. The remainder is reported as unpaid until the transporter issues a credit note, because an amount withheld is not yet an amount recovered. The bill is never approved automatically below its total.
+
 ## Idempotent workers and locked reviews
 
 Tasks carry only identifiers. A worker claims a bill with a single conditional `UPDATE` (`pending`, or `processing` under its own task ID for redelivery), so duplicate deliveries do nothing. Transient infrastructure errors return the bill to `pending` and retry with backoff; other errors mark it `failed`, visible to operators, instead of leaving it stuck in `processing`.

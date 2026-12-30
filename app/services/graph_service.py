@@ -19,6 +19,7 @@ from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.models.db_models import Carrier, CarrierContract, Shipment, BillOfLading, FreightBill
@@ -30,22 +31,31 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
-def _bill_properties(fb: FreightBill) -> dict:
+_BILL_PROPERTIES = (
+    "id", "tenant_id", "carrier_id", "carrier_name", "bill_number", "shipment_reference", "lane", "billed_weight_kg",
+    "rate_per_kg", "base_charge", "fuel_surcharge", "gst_amount", "total_amount",
+)
+
+
+def bill_properties(bill: dict) -> dict:
+    """The plain values the projection keeps of a bill; graph properties cannot hold lines or extras."""
+    lines = bill.get("lines") or [bill]
     return {
-        "id": fb.id,
-        "tenant_id": fb.tenant_id,
-        "carrier_id": fb.carrier_id,
-        "carrier_name": fb.carrier_name,
-        "bill_number": fb.bill_number,
-        "shipment_reference": fb.shipment_reference,
-        "lane": fb.lane,
-        "billed_weight_kg": fb.billed_weight_kg,
-        "rate_per_kg": fb.rate_per_kg,
-        "base_charge": fb.base_charge,
-        "fuel_surcharge": fb.fuel_surcharge,
-        "gst_amount": fb.gst_amount,
-        "total_amount": fb.total_amount,
+        **{name: bill.get(name) for name in _BILL_PROPERTIES},
+        "line_count": len(lines),
+        "shipment_references": sorted({line["shipment_reference"] for line in lines if line.get("shipment_reference")}),
     }
+
+
+async def _bills(db: AsyncSession, tenant_id: str) -> list[dict]:
+    """Properties of every bill in a workspace."""
+    rows = (await db.execute(
+        select(FreightBill).where(FreightBill.tenant_id == tenant_id).options(selectinload(FreightBill.lines))
+    )).scalars().all()
+    return [bill_properties({
+        **{name: getattr(fb, name) for name in _BILL_PROPERTIES},
+        "lines": [{"shipment_reference": line.shipment_reference} for line in fb.lines],
+    }) for fb in rows]
 
 
 def _highest_rate_rows(rate_card: list[dict]) -> dict[str, dict]:
@@ -67,8 +77,15 @@ def _graph_findings(
     *,
     source: str,
 ) -> list[dict]:
-    """Evaluate the evidence available from either backend in a stable order."""
+    """Evaluate the evidence available from either backend in a stable order.
+
+    Weight, rate and the shipment link are checked only on bills with one line: a longer bill's
+    totals match no single shipment or contract, and its lines are each audited.
+    """
     findings = []
+    many = (bill.get("line_count") or 1) > 1
+    if many:
+        bol_weight, contracted_rate = 0, None
     if duplicate_ids:
         findings.append({
             "code": "GRAPH_DUPLICATE_BILL",
@@ -95,7 +112,7 @@ def _graph_findings(
             "detail": {"billed_rate": rate, "contracted_rate": float(contracted_rate)},
         })
 
-    if not bill.get("shipment_reference"):
+    if not many and not bill.get("shipment_reference"):
         findings.append({
             "code": "GRAPH_MISSING_SHIPMENT_REFERENCE",
             "severity": "warn",
@@ -189,11 +206,9 @@ class MemoryGraphBackend:
             })
             self._add_edge(tenant_id, f"shipment:{b.shipment_id}", node_id, {"rel": "has_bol"})
 
-        freight_bills = (
-            await db.execute(select(FreightBill).where(FreightBill.tenant_id == tenant_id))
-        ).scalars().all()
-        for fb in freight_bills:
-            await self.add_freight_bill(tenant_id, fb.id, _bill_properties(fb))
+        freight_bills = await _bills(db, tenant_id)
+        for bill in freight_bills:
+            await self.add_freight_bill(tenant_id, bill["id"], bill)
 
     async def add_freight_bill(self, tenant_id: str, fb_id: str, fb_data: dict) -> None:
         tenant_id = normalize_tenant_id(tenant_id)
@@ -351,9 +366,7 @@ class Neo4jGraphBackend:
         bols = (
             await db.execute(select(BillOfLading).where(BillOfLading.tenant_id == tenant_id))
         ).scalars().all()
-        freight_bills = (
-            await db.execute(select(FreightBill).where(FreightBill.tenant_id == tenant_id))
-        ).scalars().all()
+        freight_bills = await _bills(db, tenant_id)
 
         async with self._driver.session(database=self._database) as session:
             await session.run("MATCH (n {tenant_id: $tenant_id}) DETACH DELETE n", tenant_id=tenant_id)
@@ -473,8 +486,8 @@ class Neo4jGraphBackend:
                 } for b in bols],
             )
 
-            for fb in freight_bills:
-                await self.add_freight_bill(tenant_id, fb.id, _bill_properties(fb))
+            for bill in freight_bills:
+                await self.add_freight_bill(tenant_id, bill["id"], bill)
 
     async def add_freight_bill(self, tenant_id: str, fb_id: str, fb_data: dict) -> None:
         tenant_id = normalize_tenant_id(tenant_id)
@@ -484,14 +497,21 @@ class Neo4jGraphBackend:
             MERGE (fb:FreightBill {tenant_id: $tenant_id, id: $fb_id})
             SET fb += $props, fb.type = 'freight_bill'
             WITH fb
-            OPTIONAL MATCH (s:Shipment {tenant_id: $tenant_id, id: $shipment_reference})
-            FOREACH (_ IN CASE WHEN s IS NULL THEN [] ELSE [1] END |
-                MERGE (fb)-[:REFERENCES]->(s)
-            )
+            CALL (fb) {
+              MATCH (fb)-[old:REFERENCES]->(gone:Shipment)
+              WHERE NOT gone.id IN $shipment_references
+              DELETE old
+            }
+            CALL (fb) {
+              MATCH (s:Shipment {tenant_id: $tenant_id})
+              WHERE s.id IN $shipment_references
+              MERGE (fb)-[:REFERENCES]->(s)
+            }
             """,
             tenant_id=tenant_id,
             fb_id=fb_id,
-            shipment_reference=fb_data.get("shipment_reference"),
+            shipment_references=fb_data.get("shipment_references")
+            or [ref for ref in [fb_data.get("shipment_reference")] if ref],
             props={
                 **fb_data,
                 "tenant_id": tenant_id,

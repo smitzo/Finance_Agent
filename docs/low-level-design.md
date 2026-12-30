@@ -35,6 +35,8 @@ erDiagram
     CARRIER_CONTRACTS ||--o{ SHIPMENTS : governs
     SHIPMENTS ||--o{ BILLS_OF_LADING : proves
     FREIGHT_BILLS ||--o{ AUDIT_LOGS : records
+    FREIGHT_BILLS ||--|{ FREIGHT_BILL_LINES : "bills one LR each"
+    SHIPMENTS |o..o{ FREIGHT_BILL_LINES : "named by"
 
     FREIGHT_BILLS {
       string id PK
@@ -56,6 +58,24 @@ erDiagram
       string reviewed_by
       string resolution
       string resolved_by
+      int line_count
+    }
+
+    FREIGHT_BILL_LINES {
+      int line_number PK
+      string lr_number
+      string shipment_reference
+      string lane
+      float billed_weight_kg
+      numeric base_charge
+      numeric fuel_surcharge
+      json extra_charges
+      string outcome
+      numeric payable_amount
+      numeric disputed_amount
+      numeric held_amount
+      numeric unverified_amount
+      json charges
     }
 ```
 
@@ -88,11 +108,11 @@ stateDiagram-v2
     Decide --> Finalize: auto_approve / dispute / reject
     Decide --> HumanReview: flag
     HumanReview --> HumanReview: durable interrupt
-    HumanReview --> Finalize: approve / dispute / reject
+    HumanReview --> Finalize: approve / approve_payable / dispute / reject
     Finalize --> [*]
 ```
 
-The state includes the raw bill, tenant, resolved evidence, findings, confidence, decision, reviewer input, and accumulated audit events. `findings` and `audit` use LangGraph reducers to append node outputs.
+The state includes the raw bill, tenant, resolved evidence, findings, confidence, decision, reviewer input, and accumulated audit events. `findings` and `audit` use LangGraph reducers to append node outputs. A bill with several lines keeps one evidence entry per line under `lines`, and its line findings carry the line number.
 
 ## Deterministic validation sequence
 
@@ -105,8 +125,10 @@ The state includes the raw bill, tenant, resolved evidence, findings, confidence
 7. Skip model work if a duplicate, unknown carrier, invalid date, weight mismatch, or inconsistent total is already decisive.
 8. Pick each contract's rate row by the shipment's weight, then select the shipment's contract, a single active contract, or resolve a genuine overlap (only that case reduces confidence).
 9. Re-run contract-dependent date, weight-slab, rate, surcharge, base-charge (per kg or per truck), extra-charge, GST and UOM checks against the chosen contract.
-10. De-duplicate findings by code, with the later contract-specific result winning.
-11. Compute confidence and route the workflow.
+10. De-duplicate findings by line and code, with the later contract-specific result winning.
+11. Settle every charge, compute confidence and route the workflow.
+
+Steps 2 (booked carrier), 6, 8 and 9 run for each line; the rest, GST included, for the whole bill.
 
 ## Persistence ownership
 

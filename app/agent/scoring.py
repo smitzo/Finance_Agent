@@ -59,7 +59,8 @@ def default_policy(settings=None) -> ScoringPolicy:
 
 
 def unique_findings(findings: list[dict]) -> list[dict]:
-    return list({f["code"]: f for f in findings}.values())
+    """One finding per code, or per line and code on bills with many lines; the latest wins."""
+    return list({(f.get("line"), f["code"]): f for f in findings}.values())
 
 
 def confidence_score(findings: list[dict], policy: ScoringPolicy, ambiguous: bool = False) -> float:
@@ -80,6 +81,27 @@ def route_decision(findings: list[dict], confidence: float, policy: ScoringPolic
     return "flag"
 
 
+def judge(findings: list[dict], policy: ScoringPolicy, ambiguous: bool = False,
+          lines: dict[int, bool] | None = None) -> tuple[float, str]:
+    """(confidence, decision) for a bill; ``lines`` maps line numbers to contract ambiguity.
+
+    A bill with many lines is as safe as its weakest line, so its length alone
+    changes nothing. Lines that disagree go to a person, who can pay the good ones.
+    """
+    if not lines:
+        confidence = confidence_score(findings, policy, ambiguous)
+        return confidence, route_decision(findings, confidence, policy)
+    whole_bill = [f for f in findings if f.get("line") is None]
+    own: dict[int, list[dict]] = {number: [] for number in lines}
+    for finding in findings:
+        if finding.get("line") in own:
+            own[finding["line"]].append(finding)
+    results = [judge(whole_bill + own[number], policy, unclear) for number, unclear in lines.items()]
+    decisions = {decision for _, decision in results}
+    decision = "reject" if "reject" in decisions else decisions.pop() if len(decisions) == 1 else "flag"
+    return min(confidence for confidence, _ in results), decision
+
+
 def _positive(value) -> float:
     try:
         number = float(value or 0)
@@ -94,15 +116,17 @@ def _band_points(value: float, bands: list[Band]) -> int:
 
 def assess_risk(bill: dict, findings: list[dict], ambiguous: bool, policy: ScoringPolicy) -> dict:
     findings = unique_findings(findings)
-    errors = {f["code"]: f for f in findings if f["severity"] == "error"}
+    errors: dict[str, list[dict]] = {}
+    for finding in findings:
+        if finding["severity"] == "error":
+            errors.setdefault(finding["code"], []).append(finding.get("detail") or {})
     warnings = any(f["severity"] == "warn" for f in findings)
     total = _positive(bill.get("total_amount"))
     # Independent charged components only: RATE_MISMATCH overlaps base charge.
-    components = {code: round(_positive((errors[code].get("detail") or {}).get("overcharge")), 2)
+    components = {code: round(sum(_positive(detail.get("overcharge")) for detail in errors[code]), 2)
                   for code in ("BASE_CHARGE_MISMATCH", "FSC_MISMATCH", "EXTRA_CHARGE_MISMATCH", "GST_MISMATCH") if code in errors}
     if "TOTAL_INCONSISTENT" in errors:
-        detail = errors["TOTAL_INCONSISTENT"].get("detail") or {}
-        components["TOTAL_INCONSISTENT"] = round(_positive(detail.get("difference")), 2)
+        components["TOTAL_INCONSISTENT"] = round(_positive(errors["TOTAL_INCONSISTENT"][0].get("difference")), 2)
     known = round(min(total, sum(components.values())), 2)
     if "DUPLICATE_BILL" in errors:
         known = round(total, 2)

@@ -373,9 +373,9 @@ async def test_workspaces_reuse_record_ids_independently(api):
             bill = {"lane": "DEL-BOM", "shipment_reference": "SHP-SHARED"}
             ctx_first = await load_audit_context(db, api.workspace, "FB-SHARED", bill, "CAR-SHARED")
             ctx_second = await load_audit_context(db, other_workspace, "FB-SHARED", bill, "CAR-SHARED")
-        assert [b["actual_weight_kg"] for b in ctx_first.bols] == [500]
-        assert [b["actual_weight_kg"] for b in ctx_second.bols] == [900]
-        assert ctx_first.contracts and ctx_second.contracts
+        assert [b["actual_weight_kg"] for b in ctx_first.lines[0].bols] == [500]
+        assert [b["actual_weight_kg"] for b in ctx_second.lines[0].bols] == [900]
+        assert ctx_first.lines[0].contracts and ctx_second.lines[0].contracts
 
         # Deleting in one workspace leaves the other's records alone.
         assert (await api.delete("/freight-bills/FB-SHARED", headers=first)).status_code == 204

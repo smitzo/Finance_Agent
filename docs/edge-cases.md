@@ -33,10 +33,15 @@
 | Prior partial billing | Subtract the weight of bills ingested earlier on the shipment (not rejected) | PostgreSQL context plus weight rule |
 | Shipment billed again under a new number | Error at any weight once earlier bills cover most of the billed weight; without a BOL the booked weight is used | `check_weight_vs_bol` |
 | Two bills compete for the same delivered weight | The earlier-ingested claim wins; the later is held until a person rejects or withdraws one and re-audits the other | Ingestion order |
+| Bill with many lorry receipts | Each line is audited alone; lines that disagree send the bill to a person, who can approve the payable part | `scoring.judge`, `settlement.py` |
+| Same shipment twice in one bill | The later line is held as already billed | `load_audit_context` |
+| Lorry receipt billed again, no shipment on record | Held; compared per carrier without punctuation | `check_lorry_receipt` |
+| Held line billed again after a part payment | Payable: a line paid ₹0 no longer claims its shipment | `_claim` |
+| Many lines with overlapping contracts | At most 10 model choices per bill, then the lowest agreed rate | `resolve_ambiguity` |
 | Missing BOL | Warning and confidence reduction | `check_weight_vs_bol` |
 | Overbilled weight | Hard error/dispute | Rule plus graph anomaly |
 | Underbilled weight | Warning | Weight rule |
-| Inconsistent total (beyond ₹1) | Hard error; skip model | `check_total_amount` |
+| Inconsistent total (beyond ₹1) | Hard error; skip model (lines of a long bill are still checked) | `check_total_amount` |
 | Model unavailable | Deterministic fallback or no fuzzy match; reviewed bills never wait on the model | LLM service |
 | Model quota storm | Open cooldown circuit | Process-local circuit breaker |
 

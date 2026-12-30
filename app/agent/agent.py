@@ -23,6 +23,10 @@ A LangGraph stateful agent with the following node flow:
                                           │
                                           └──► [finalize] ──► END
 
+A bill with one line keeps that line's evidence at the top of the state. A bill
+with many keeps one entry per line under ``lines``, and every node runs the same
+checks on each; duplicate, carrier, date, GST and total belong to the whole bill.
+
 State is persisted via LangGraph's AsyncPostgresSaver so interrupted workflows
 survive API and worker restarts.
 """
@@ -40,16 +44,21 @@ from langgraph.types import interrupt
 from app.config import get_settings
 from app.db.session import AsyncSessionLocal
 from app.services import audit_context
+from app.services.audit_context import LineContext
 from app.services.graph_service import get_graph_service
-from app.agent import rules
-from app.agent.rules import ValidationResult, Finding
+from app.agent import rules, settlement
+from app.agent.rules import Finding
 from app.agent import llm_service
-from app.agent.scoring import ScoringPolicy, default_policy, confidence_score, route_decision, assess_risk
+from app.agent.scoring import ScoringPolicy, default_policy, judge, assess_risk, unique_findings
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
 HARD_STOP_CODES_FOR_LLM = {"DUPLICATE_BILL", "UNKNOWN_CARRIER", "WEIGHT_MISMATCH", "TOTAL_INCONSISTENT", "INVALID_BILL_DATE"}
+# On a bill with many lines a wrong total must not leave every line unchecked.
+LINE_STOP_CODES = HARD_STOP_CODES_FOR_LLM - {"TOTAL_INCONSISTENT"}
+# Later lines use the lowest agreed rate and stay marked ambiguous.
+MAX_MODEL_CHOICES_PER_BILL = 10
 
 
 class AgentState(TypedDict):
@@ -67,9 +76,12 @@ class AgentState(TypedDict):
     bols: list[dict]
     prior_billed_weight: float
     prior_bill_ids: list[str]
+    prior_lines: list[int]              # earlier lines of this bill on the same shipment
+    lr_billed_on: list[str]
     prior_extra_charges: dict[str, float]
     existing_bill_ids: list[str]
     graph_anomalies: list[dict]
+    lines: list[dict]                   # one entry like the fields above per line, when there are many
 
     # validation
     findings: Annotated[list[dict], operator.add]   # accumulate across nodes
@@ -80,6 +92,7 @@ class AgentState(TypedDict):
     confidence: float
     scoring_policy: dict
     risk_assessment: dict
+    settlement: dict | None             # what is payable, disputed, held and unverified
     decision: str | None                # auto_approve | flag | dispute
     explanation: str | None
 
@@ -93,6 +106,29 @@ class AgentState(TypedDict):
 
 def _finding_to_dict(f: Finding) -> dict:
     return {"code": f.code, "severity": f.severity, "message": f.message, "detail": f.detail}
+
+
+def _parts(state: AgentState) -> list[dict]:
+    """The bill's lines; a bill with one line is its own only part."""
+    return state.get("lines") or [state]
+
+
+def _on_line(state: AgentState, part: dict, findings: list[dict]) -> list[dict]:
+    """Findings that say which line they are about, when there are several."""
+    if not state.get("lines"):
+        return findings
+    return [{**f, "line": part["bill"]["line_number"]} for f in findings]
+
+
+def _said(state: AgentState) -> list[dict]:
+    """Findings as sentences for an explanation: for many lines, the worst ones, each naming its line."""
+    findings = state.get("findings", [])
+    if not state.get("lines"):
+        return [{"severity": f["severity"], "message": f["message"]} for f in findings]
+    problems = [f for f in unique_findings(findings) if f["severity"] != "ok"]
+    problems.sort(key=lambda f: f["severity"] != "error")
+    return [{"severity": f["severity"], "message": f"Line {f['line']}: {f['message']}" if f.get("line") else f["message"]}
+            for f in problems[:20]]
 
 
 def _now() -> str:
@@ -120,8 +156,9 @@ def _rating_weight(state: AgentState, contract: dict | None = None) -> float:
 
 def _weight_finding(state: AgentState, contract: dict | None = None) -> Finding:
     shipment = state.get("shipment")
+    earlier = [*(state.get("prior_bill_ids") or []), *(f"line {n} of this bill" for n in state.get("prior_lines") or [])]
     return rules.check_weight_vs_bol(
-        state["bill"], state.get("bols", []), state.get("prior_billed_weight", 0.0), state.get("prior_bill_ids"),
+        state["bill"], state.get("bols", []), state.get("prior_billed_weight", 0.0), earlier,
         (shipment or {}).get("total_weight_kg"), rules.volumetric_weight(shipment, contract),
     )
 
@@ -169,51 +206,61 @@ async def load_context(state: AgentState) -> dict:
         # Duplicates are decided from PostgreSQL in ingestion order; the projection's
         # order-blind duplicate signal would also flag the original bill.
         graph_anomalies = await get_graph_service().detect_anomalies_for_bill(tenant_id, bill_id, include_duplicates=False)
-        if _volumetric_possible(ctx.shipment, ctx.contracts):
+        if any(_volumetric_possible(line.shipment, line.contracts) for line in ctx.lines):
             # The projection knows actual weights only; check_weight_vs_bol also knows the size.
             graph_anomalies = [a for a in graph_anomalies if a.get("code") != "GRAPH_WEIGHT_OVER_BOL"]
     except Exception as exc:  # projection outage must not stop the audit
         logger.warning("[%s] Graph anomalies unavailable: %s", bill_id, exc)
         audit.append({"event": "graph_anomalies_unavailable", "error": str(exc)[:200], "ts": _now()})
 
-    audit.append({
+    lines = [_line_state(line) for line in ctx.lines]
+    contracts = {contract["id"] for line in ctx.lines for contract in line.contracts}
+    loaded = {
         "event": "context_loaded",
         "carrier_id": carrier_id,
-        "contracts_found": len(ctx.contracts),
-        "shipment": ctx.shipment.get("id") if ctx.shipment else None,
-        "bols": len(ctx.bols),
-        "prior_bill_ids": ctx.prior_bill_ids,
-        "prior_billed_weight": ctx.prior_billed_weight,
+        "contracts_found": len(contracts),
         "duplicates_found": ctx.duplicate_bill_ids,
         "graph_anomalies": len(graph_anomalies),
         "ts": _now(),
-    })
-    logger.info(
-        "[%s] Stage=load_context done carrier_id=%s contracts=%d shipment=%s duplicates=%d",
-        bill_id,
-        carrier_id,
-        len(ctx.contracts),
-        ctx.shipment.get("id") if ctx.shipment else None,
-        len(ctx.duplicate_bill_ids),
-    )
+    }
+    if len(lines) == 1:
+        only = ctx.lines[0]
+        loaded |= {"shipment": only.shipment.get("id") if only.shipment else None, "bols": len(only.bols),
+                   "prior_bill_ids": only.prior_bill_ids, "prior_billed_weight": only.prior_billed_weight}
+    else:
+        loaded |= {"lines": len(lines), "lines_with_shipment": sum(line.shipment is not None for line in ctx.lines)}
+    audit.append(loaded)
+    logger.info("[%s] Stage=load_context done carrier_id=%s contracts=%d lines=%d duplicates=%d",
+                bill_id, carrier_id, len(contracts), len(lines), len(ctx.duplicate_bill_ids))
 
+    many = len(lines) > 1
     return {
+        **(_line_state(LineContext(bill={k: v for k, v in bill.items() if k != "lines"})) if many else lines[0]),
+        "lines": lines if many else [],
         "carrier": ctx.carrier,
         "tenant_id": tenant_id,
         "carrier_id": carrier_id,
-        "all_candidate_contracts": ctx.contracts,
-        "chosen_contract": None,
-        "shipment": ctx.shipment,
-        "bols": ctx.bols,
-        "prior_billed_weight": ctx.prior_billed_weight,
-        "prior_bill_ids": ctx.prior_bill_ids,
-        "prior_extra_charges": ctx.prior_extra_charges,
         "existing_bill_ids": ctx.duplicate_bill_ids,
         "graph_anomalies": graph_anomalies,
         "findings": [],
+        "audit": audit,
+    }
+
+
+def _line_state(line: LineContext) -> dict:
+    return {
+        "bill": line.bill,
+        "all_candidate_contracts": line.contracts,
+        "shipment": line.shipment,
+        "bols": line.bols,
+        "prior_billed_weight": line.prior_billed_weight,
+        "prior_bill_ids": line.prior_bill_ids,
+        "prior_lines": line.prior_lines,
+        "prior_extra_charges": line.prior_extra_charges,
+        "lr_billed_on": line.lr_billed_on,
+        "chosen_contract": None,
         "ambiguity_note": None,
         "contract_ambiguous": False,
-        "audit": audit,
     }
 
 
@@ -245,10 +292,6 @@ async def validate(state: AgentState) -> dict:
         rules.check_carrier_known(resolved_carrier.get("id"), bill.get("carrier_name", ""))
     ))
 
-    # A bill for another carrier's shipment must not be paid on its own contract
-    if resolved_carrier.get("id") and state.get("shipment"):
-        findings.append(_finding_to_dict(rules.check_shipment_carrier(resolved_carrier, state["shipment"])))
-
     # 3. Internal total consistency (base + fsc + gst = total) and a valid date
     findings.append(_finding_to_dict(rules.check_total_amount(bill)))
     findings.append(_finding_to_dict(rules.check_bill_date(bill.get("bill_date"))))
@@ -259,15 +302,13 @@ async def validate(state: AgentState) -> dict:
     # 5. Graph-native anomaly findings from traversal/Cypher layer
     findings.extend(state.get("graph_anomalies", []))
 
-    # 4. Weight vs BOL (always deterministic). Above the actual weight it waits for
-    # the contract when that may charge volumetric weight.
-    if not _weight_awaits_contract(state):
-        weight = _weight_finding(state)
-        shipment = state.get("shipment")
-        if (weight.severity == "error" and shipment and not shipment.get("volume_m3")
-                and any(c.get("volumetric_divisor") for c in state.get("all_candidate_contracts") or [])):
-            weight.message += ". The contract allows volumetric weight: record the shipment's volume if it applies"
-        findings.append(_finding_to_dict(weight))
+    for part in _parts(state):
+        findings.extend(_on_line(state, part, _line_findings(part, resolved_carrier)))
+        if state.get("lines") and not part["bill"].get("shipment_reference"):
+            # The graph says this of a bill with one line, so a long bill is no easier to approve.
+            findings.extend(_on_line(state, part, [_finding_to_dict(Finding(
+                code="MISSING_SHIPMENT_REFERENCE", severity="warn", message="No shipment is named, so delivery cannot be checked",
+            ))]))
 
     audit = [{"event": "validation_complete", "finding_count": len(findings), "ts": _now()}]
     err_count = len([f for f in findings if f.get("severity") == "error"])
@@ -276,19 +317,95 @@ async def validate(state: AgentState) -> dict:
     return {"findings": findings, "audit": audit}
 
 
+def _line_findings(part: dict, carrier: dict) -> list[dict]:
+    """Checks of one line that need no contract."""
+    findings = []
+    shipment = part.get("shipment")
+    # A bill for another carrier's shipment must not be paid on its own contract
+    if carrier.get("id") and shipment:
+        findings.append(rules.check_shipment_carrier(carrier, shipment))
+    receipt = rules.check_lorry_receipt(part["bill"].get("lr_number"), part.get("lr_billed_on") or [])
+    if receipt:
+        findings.append(receipt)
+    # Weight vs BOL (always deterministic). Above the actual weight it waits for
+    # the contract when that may charge volumetric weight.
+    if not _weight_awaits_contract(part):
+        weight = _weight_finding(part)
+        if (weight.severity == "error" and shipment and not shipment.get("volume_m3")
+                and any(c.get("volumetric_divisor") for c in part.get("all_candidate_contracts") or [])):
+            weight.message += ". The contract allows volumetric weight: record the shipment's volume if it applies"
+        findings.append(weight)
+    return [_finding_to_dict(f) for f in findings]
+
+
 # Node: resolve_ambiguity
 
 async def resolve_ambiguity(state: AgentState) -> dict:
-    """Choose the governing contract, then check everything that depends on it."""
-    result = await _resolve_contract(state)
-    if _weight_awaits_contract(state):
-        result["findings"] = [
-            *result["findings"], _finding_to_dict(_weight_finding(state, result["chosen_contract"])),
-        ]
-    return result
+    """Choose each line's governing contract, then check everything that depends on it."""
+    many = bool(state.get("lines"))
+    findings: list[dict] = []
+    audit: list[dict] = []
+    resolved: list[dict] = []
+    model_choices = 0
+    for part in _parts(state):
+        number = part["bill"].get("line_number")
+        known = [f for f in state.get("findings", []) if not many or f.get("line") in (None, number)]
+        result = await _resolve_contract(
+            {**part, "bill_id": state["bill_id"], "findings": known},
+            stop_codes=LINE_STOP_CODES if many else HARD_STOP_CODES_FOR_LLM,
+            use_model=model_choices < MAX_MODEL_CHOICES_PER_BILL,
+        )
+        model_choices += bool(result.get("contract_ambiguous"))
+        found = result.pop("findings")
+        if _weight_awaits_contract(part):
+            found = [*found, _finding_to_dict(_weight_finding(part, result["chosen_contract"]))]
+        findings.extend(_on_line(state, part, found))
+        # A long bill logs the choices a model or fallback made; the rest is in its lines.
+        audit.extend({**event, "line": number} if many else event for event in result.pop("audit")
+                     if not many or event["event"] == "contract_ambiguity_resolved")
+        resolved.append({**part, **result})
+
+    if any(part.get("chosen_contract") for part in resolved):
+        terms = settlement.gst_terms([p.get("chosen_contract") for p in resolved], [p["bill"] for p in resolved])
+        if terms is not None:
+            findings.append(_finding_to_dict(rules.check_gst(state["bill"], terms)))
+    if many:
+        audit.append({"event": "contracts_chosen", "lines": len(resolved),
+                      "without_contract": [p["bill"]["line_number"] for p in resolved if not p.get("chosen_contract")][:50],
+                      "ts": _now()})
+        return {"lines": resolved, "contract_ambiguous": any(p.get("contract_ambiguous") for p in resolved),
+                "findings": findings, "audit": audit}
+    only = resolved[0]
+    return {"chosen_contract": only["chosen_contract"], "ambiguity_note": only.get("ambiguity_note"),
+            "contract_ambiguous": bool(only.get("contract_ambiguous")), "findings": findings, "audit": audit}
 
 
-async def _resolve_contract(state: AgentState) -> dict:
+def _named_contract(part: dict) -> dict | None:
+    """The contract the shipment names: that is the governing agreement."""
+    named = (part.get("shipment") or {}).get("contract_id")
+    return next((c for c in part.get("all_candidate_contracts") or [] if c["id"] == named), None)
+
+
+def _eligible_contracts(part: dict) -> tuple[list[dict], list[dict]]:
+    """(active on the bill date, of those with a rate for the shipment's weight).
+
+    With none active every contract is kept, and the contract checks report the lapse.
+    """
+    candidates = part.get("all_candidate_contracts") or []
+    active = [c for c in candidates if _contract_is_active_for_bill(c, part["bill"].get("bill_date", ""))] or candidates
+    return active, ([c for c in active if _contract_covers_weight(part, c)] or [c for c in active if _has_rate_for_weight(c)])
+
+
+def _pricing_contract(part: dict) -> dict | None:
+    """The contract that prices a line. Lines stopped before one was chosen use the lowest agreed rate."""
+    chosen = part.get("chosen_contract") or _named_contract(part)
+    if chosen:
+        return chosen
+    active, eligible = _eligible_contracts(part)
+    return llm_service.lowest_rate_contract(eligible) if eligible else next(iter(active), None)
+
+
+async def _resolve_contract(state: dict, stop_codes: set[str] = HARD_STOP_CODES_FOR_LLM, use_model: bool = True) -> dict:
     """
     If there is exactly one candidate contract, confirm it.
     If multiple overlap, use the LLM to pick the best match given the bill details.
@@ -302,7 +419,7 @@ async def _resolve_contract(state: AgentState) -> dict:
 
     hard_blockers = [
         f for f in state.get("findings", [])
-        if f.get("severity") == "error" and f.get("code") in HARD_STOP_CODES_FOR_LLM
+        if f.get("severity") == "error" and f.get("code") in stop_codes
     ]
     if hard_blockers:
         blocker_codes = sorted({f.get("code") for f in hard_blockers})
@@ -331,10 +448,9 @@ async def _resolve_contract(state: AgentState) -> dict:
     shipment = state.get("shipment") or {}
     # Weight picks the slab by rule; only what overlaps after that needs the model.
     weight = _rating_weight(state)
-    shipment_contract = next((c for c in candidates if c["id"] == shipment.get("contract_id")), None)
+    shipment_contract = _named_contract(state)
 
     if shipment_contract is not None:
-        # The shipment names its contract: that is the governing agreement.
         chosen = shipment_contract
         if len(candidates) > 1:
             ambiguity_note = f"Shipment {shipment.get('id')} names contract {chosen['id']}"
@@ -347,19 +463,8 @@ async def _resolve_contract(state: AgentState) -> dict:
     elif len(candidates) == 1:
         chosen = candidates[0]
     else:
-        # Contracts active on the bill date with a rate for the shipment's weight.
-        active_candidates = [
-            c for c in candidates
-            if _contract_is_active_for_bill(c, bill.get("bill_date", ""))
-        ]
-        if not active_candidates:
-            active_candidates = candidates  # contract checks will report the lapse
-
-        eligible_candidates = [
-            c for c in active_candidates
-            if _contract_covers_weight(state, c)
-        ]
-        if not any(_has_rate_for_weight(c) for c in active_candidates):
+        active_candidates, candidates_for_resolution = _eligible_contracts(state)
+        if not candidates_for_resolution:
             logger.info("[%s] Stage=resolve_ambiguity done no rate for weight", bill_id)
             return {
                 "chosen_contract": None,
@@ -367,8 +472,6 @@ async def _resolve_contract(state: AgentState) -> dict:
                 "findings": [_finding_to_dict(rules.rate_missing_for_weight(active_candidates, bill.get("lane"), weight))],
                 "audit": audit,
             }
-        candidates_for_resolution = eligible_candidates or [c for c in active_candidates if _has_rate_for_weight(c)]
-
         if len(candidates_for_resolution) != len(candidates):
             audit.append({
                 "event": "contracts_filtered",
@@ -382,9 +485,13 @@ async def _resolve_contract(state: AgentState) -> dict:
             ambiguity_note = f"Only {chosen['id']} is eligible for this bill date and weight"
         else:
             contract_ambiguous = True
-            chosen, reasoning = await llm_service.resolve_ambiguous_contract(
-                bill, candidates_for_resolution, shipment or None, weight
-            )
+            if use_model:
+                chosen, reasoning = await llm_service.resolve_ambiguous_contract(
+                    bill, candidates_for_resolution, shipment or None, weight
+                )
+            else:
+                chosen = llm_service.lowest_rate_contract(candidates_for_resolution)
+                reasoning = "Chose the lowest contracted rate; this bill has too many lines with overlapping contracts"
             ambiguity_note = reasoning
             audit.append({
                 "event": "contract_ambiguity_resolved",
@@ -431,7 +538,6 @@ async def _resolve_contract(state: AgentState) -> dict:
     if extras:
         recheck_findings.append(_finding_to_dict(extras))
     recheck_findings.append(_finding_to_dict(rules.check_uom_mismatch(bill, rate_row)))
-    recheck_findings.append(_finding_to_dict(rules.check_gst(bill, rate_row)))
 
     logger.info("[%s] Stage=resolve_ambiguity done chosen_contract=%s", bill_id, chosen.get("id"))
     return {
@@ -457,29 +563,22 @@ async def decide(state: AgentState) -> dict:
     """
     bill_id = state["bill_id"]
     logger.info("[%s] Stage=decide start", bill_id)
-    vr = ValidationResult()
 
-    # De-duplicate findings: later findings (from re-check in resolve_ambiguity)
-    # override earlier ones for the same code — keyed by code, last-write wins.
-    all_findings = state["findings"]
-    deduped: dict[str, Finding] = {}
-    for fd in all_findings:
-        code = fd["code"]
-        deduped[code] = Finding(
-            code=fd["code"],
-            severity=fd["severity"],
-            message=fd["message"],
-            detail=fd.get("detail", {}),
-        )
-    for f in deduped.values():
-        vr.add(f)
+    # Later findings (from the re-check in resolve_ambiguity) override earlier
+    # ones with the same line and code.
+    final_findings = unique_findings(state["findings"])
+    error_count = sum(f["severity"] == "error" for f in final_findings)
+    warn_count = sum(f["severity"] == "warn" for f in final_findings)
 
     snapshot = state.get("scoring_policy") or {"version": 0, "config": default_policy(settings).model_dump()}
     policy = ScoringPolicy.model_validate(snapshot["config"])
-    final_findings = [_finding_to_dict(f) for f in vr.findings]
     ambiguous = bool(state.get("contract_ambiguous"))
-    confidence = confidence_score(final_findings, policy, ambiguous)
-    decision = route_decision(final_findings, confidence, policy)
+    confidence, decision = judge(final_findings, policy, ambiguous, {
+        part["bill"]["line_number"]: bool(part.get("contract_ambiguous")) for part in state.get("lines") or []
+    })
+    settled = _settle(state, final_findings) if state.get("bill") else None
+    if decision == "auto_approve" and settled and settled["payable"] < round(float(state["bill"].get("total_amount") or 0), 2):
+        decision = "flag"  # never pay automatically what the records do not support
     risk = assess_risk(state.get("bill", {}), final_findings, ambiguous, policy)
 
     audit = [{
@@ -488,19 +587,32 @@ async def decide(state: AgentState) -> dict:
         "risk_assessment": risk,
         "decision": decision,
         "confidence": confidence,
-        "error_count": len(vr.errors),
-        "warn_count": len(vr.warnings),
+        "error_count": error_count,
+        "warn_count": warn_count,
         "ts": _now(),
     }]
-    logger.info("[%s] Stage=decide done decision=%s confidence=%.3f errors=%d warns=%d", bill_id, decision, confidence, len(vr.errors), len(vr.warnings))
+    logger.info("[%s] Stage=decide done decision=%s confidence=%.3f errors=%d warns=%d", bill_id, decision, confidence, error_count, warn_count)
 
     return {
         "confidence": confidence,
         "scoring_policy": snapshot,
         "risk_assessment": risk,
+        "settlement": settled,
         "decision": decision,
         "audit": audit,
     }
+
+
+def _settle(state: AgentState, findings: list[dict]) -> dict:
+    """What to pay on each line and on the bill."""
+    parts = _parts(state)
+    contracts = [_pricing_contract(part) for part in parts]
+    lines = []
+    for part, contract in zip(parts, contracts):
+        number = part["bill"].get("line_number")
+        own = [f for f in findings if f.get("line") in (None, number)]
+        lines.append(settlement.settle_line(part["bill"], contract, own, part.get("shipment"), part.get("prior_extra_charges")))
+    return settlement.settle_bill(state["bill"], lines, settlement.gst_terms(contracts, [p["bill"] for p in parts]))
 
 
 # Node: human_review (interrupt) 
@@ -554,10 +666,7 @@ async def finalize(state: AgentState) -> dict:
     confidence = state.get("confidence", 0.0)
     logger.info("[%s] Stage=finalize start decision=%s confidence=%.3f", bill_id, decision, confidence)
 
-    findings_for_llm = [
-        {"severity": f["severity"], "message": f["message"]}
-        for f in state.get("findings", [])
-    ]
+    findings_for_llm = _said(state)
 
     deterministic_error_codes = HARD_STOP_CODES_FOR_LLM
     hard_errors = [
@@ -568,14 +677,14 @@ async def finalize(state: AgentState) -> dict:
     if reviewer_decision:
         # A person decided; their decision and notes are the explanation, and a
         # slow or unavailable model must not delay applying it.
-        verbs = {"approve": "approved", "dispute": "disputed", "reject": "rejected"}
+        verbs = {"approve": "approved", "approve_payable": "approved the payable part of", "dispute": "disputed", "reject": "rejected"}
         issues = [f["message"] for f in findings_for_llm if f["severity"] in ("error", "warn")]
         explanation = f"Reviewer {verbs.get(reviewer_decision, reviewer_decision)} the bill"
         explanation += f": {state['reviewer_notes'].strip()}" if (state.get("reviewer_notes") or "").strip() else "."
         if issues:
             explanation += f" Audit findings: {'; '.join(issues[:3])}"
         logger.info("[%s] Stage=finalize used the reviewer's decision as the explanation", bill_id)
-    elif hard_errors:
+    elif hard_errors and not state.get("lines"):
         top = hard_errors[0]
         explanation = (
             f"Freight bill {bill_id} {decision} due to deterministic validation failure: "
@@ -586,6 +695,8 @@ async def finalize(state: AgentState) -> dict:
         explanation = await llm_service.generate_explanation(
             bill_id, findings_for_llm, decision, confidence
         )
+    if state.get("lines") and state.get("settlement"):
+        explanation = f"{settlement.summary(state['settlement'])}. {explanation}"
 
     audit = [{"event": "finalized", "decision": decision, "ts": _now()}]
     logger.info("[%s] Stage=finalize done", bill_id)

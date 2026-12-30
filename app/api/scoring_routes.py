@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from app.agent.scoring import ScoringPolicy, assess_risk, confidence_score, default_policy, route_decision
+from app.agent.scoring import ScoringPolicy, assess_risk, default_policy, judge
 from app.auth import AuthenticatedUser, current_tenant, require_admin, require_workspace_owner
 from app.db.session import get_db
 from app.models.db_models import FreightBill, ScoringPolicyVersion
@@ -54,9 +54,9 @@ async def preview_policy(config: ScoringPolicy, db=Depends(get_db), user: Authen
         findings = evidence["findings"]
         ambiguous = evidence["contract_ambiguous"]
         original = ScoringPolicy.model_validate((evidence.get("scoring_policy") or {}).get("config", {}))
-        before = route_decision(findings, confidence_score(findings, original, ambiguous), original)
-        after_confidence = confidence_score(findings, config, ambiguous)
-        after = route_decision(findings, after_confidence, config)
+        lines = {line["line"]: line["contract_ambiguous"] for line in evidence.get("lines") or []}
+        _, before = judge(findings, original, ambiguous, lines)
+        after_confidence, after = judge(findings, config, ambiguous, lines)
         risk = assess_risk({"total_amount": float(bill.total_amount)}, findings, ambiguous, config)
         results.append({"bill_id": bill.id, "bill_number": bill.bill_number, "before": before, "after": after,
                         "confidence": after_confidence, "before_risk": bill.risk_score, "after_risk": risk["score"]})

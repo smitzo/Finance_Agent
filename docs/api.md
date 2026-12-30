@@ -93,6 +93,24 @@ Extra lines before GST go in `extra_charges`, for example `[{"type": "pickup", "
 
 Contracts state what is payable: `extra_charges` with an `amount` per shipment and `always`, `volumetric_divisor` in cm³ per kg, and one `rate_card` row per weight slab (`min_weight_kg`, `max_weight_kg`). Shipments record what happened: `extra_services` and `volume_m3`.
 
+A bill for many lorry receipts sends `lines` (up to 500) in place of the shipment, lane, weight and charge fields. GST and the total stay on the bill:
+
+```json
+{
+  "carrier_id": "CAR001", "carrier_name": "Safexpress Logistics",
+  "bill_number": "SFX/2026/OCT", "bill_date": "2026-10-31",
+  "lines": [
+    {"lr_number": "LR-7781", "vehicle_number": "MH12AB1234", "shipment_reference": "SHP-1", "lane": "DEL-BLR",
+     "billed_weight_kg": 850, "rate_per_kg": 15, "base_charge": 12750, "fuel_surcharge": 1020},
+    {"lr_number": "LR-7790", "shipment_reference": "SHP-2", "lane": "DEL-BLR",
+     "billed_weight_kg": 400, "rate_per_kg": 15, "base_charge": 6000, "fuel_surcharge": 480}
+  ],
+  "gst_amount": 3645, "total_amount": 23895
+}
+```
+
+`GET /freight-bills/{id}` returns every bill's `lines`, one for a single shipment. After the audit each has an `outcome` (`pay`, `pay_agreed`, `hold`, `cannot_verify`), its `payable_amount`, `disputed_amount`, `held_amount` and `unverified_amount`, and the same split for each charge with the reason and any missing record. `evidence.settlement` has the bill's amounts, GST included; the four always add up to `total_amount`. `PATCH` with `lines` replaces them all.
+
 ### Submit a review
 
 ```bash
@@ -104,5 +122,7 @@ curl -H "Authorization: Bearer $TOKEN" -X POST \
     "reviewer_notes": "Contract and delivery evidence verified."
   }'
 ```
+
+`approve_payable` approves only the payable amount: `approved_amount` is then below `total_amount`, and the rest is unpaid, not counted as recovered. It is refused when all or nothing is payable.
 
 The bill must currently be `awaiting_review`; a second, concurrent decision receives `409`.

@@ -4,17 +4,19 @@ Audit context from PostgreSQL, the system of record.
 Every fact that decides money (carrier, contracts, shipment, BOLs, prior bills
 on the shipment, duplicates) is read here rather than from the Neo4j
 projection, so reference-data edits apply immediately and outcomes do not
-depend on which worker finishes first.
+depend on which worker finishes first. Facts for all lines of a bill are read
+together, so a long bill needs no more queries than a short one.
 
 "Earlier" means ingested earlier: ordered by (created_at, id). A later bill is
-the duplicate or the over-bill, never the bill that arrived first.
+the duplicate or the over-bill, never the bill that arrived first. Within one
+bill, an earlier line counts as billed before a later one.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import (
@@ -26,21 +28,60 @@ from app.models.db_models import (
     FreightBillStatus,
     Shipment,
 )
-from app.agent.rules import pick_rate_row, rating_weight
+from app.agent.rules import normalize_bill_number, pick_rate_row, rating_weight
 from app.services.duplicates import CarrierIdentity, find_duplicate_bills
 from app.tenancy import normalize_tenant_id
 
 
 @dataclass
-class AuditContext:
-    carrier: dict | None = None
+class LineContext:
+    """What our records say about one line."""
+    bill: dict                          # the bill with this line's shipment, weight and charges
     contracts: list[dict] = field(default_factory=list)
     shipment: dict | None = None
     bols: list[dict] = field(default_factory=list)
     prior_bill_ids: list[str] = field(default_factory=list)
+    prior_lines: list[int] = field(default_factory=list)   # earlier lines of this bill on the same shipment
     prior_billed_weight: float = 0.0
     prior_extra_charges: dict[str, float] = field(default_factory=dict)
+    lr_billed_on: list[str] = field(default_factory=list)
+
+    def claimed_before(self, claim: "Claim") -> None:
+        if claim.bill_id is None:
+            self.prior_lines.append(claim.line_number)
+        elif claim.bill_id not in self.prior_bill_ids:
+            self.prior_bill_ids.append(claim.bill_id)
+        self.prior_billed_weight += claim.weight
+        for kind, amount in claim.extras:
+            self.prior_extra_charges[kind] = self.prior_extra_charges.get(kind, 0.0) + amount
+
+
+@dataclass
+class Claim:
+    """A line that already bills a shipment; ``bill_id`` is None for the bill being audited."""
+    bill_id: str | None
+    line_number: int
+    shipment_reference: str | None
+    lr_number: str
+    weight: float
+    extras: list[tuple[str, float]]
+
+    @property
+    def label(self) -> str:
+        return self.bill_id or f"line {self.line_number} of this bill"
+
+
+@dataclass
+class AuditContext:
+    carrier: dict | None = None
     duplicate_bill_ids: list[str] = field(default_factory=list)
+    lines: list[LineContext] = field(default_factory=list)
+
+
+def line_bills(bill: dict) -> list[dict]:
+    """The bill once per line, each with that line's shipment, weight and charges."""
+    header = {key: value for key, value in bill.items() if key != "lines"}
+    return [{**header, **line} for line in bill.get("lines") or [{"line_number": 1}]]
 
 
 def _f(value) -> float | None:
@@ -89,21 +130,14 @@ async def get_carrier(db: AsyncSession, tenant_id: str, carrier_id: str | None) 
     return carrier_dict(row) if row else None
 
 
-async def contracts_for_lane(
-    db: AsyncSession, tenant_id: str, carrier_id: str, bill: dict, shipment: dict | None, bols: list[dict],
-) -> list[dict]:
-    """Contracts pricing the bill's lane, each with the row for the shipment's weight (None when no slab covers it)."""
-    rows = (await db.execute(select(CarrierContract).where(
-        CarrierContract.tenant_id == normalize_tenant_id(tenant_id),
-        CarrierContract.carrier_id == carrier_id,
-    ).order_by(CarrierContract.effective_date.asc(), CarrierContract.id.asc()))).scalars().all()
+def contracts_for_lane(contracts: list[dict], bill: dict, shipment: dict | None, bols: list[dict]) -> list[dict]:
+    """Contracts pricing the line's lane, each with the row for the shipment's weight (None when no slab covers it)."""
     results = []
-    for cc in rows:
-        lane_rows = [row for row in cc.rate_card or [] if row.get("lane") == bill["lane"]]
+    for contract in contracts:
+        lane_rows = [row for row in contract["rate_card"] if row.get("lane") == bill["lane"]]
         if lane_rows:
-            contract = contract_dict(cc)
             weight = rating_weight(bill, shipment, bols, contract)
-            results.append({**contract, "matched_rate_row": pick_rate_row(lane_rows, weight)})
+            results.append({**contract, "rate_card": lane_rows, "matched_rate_row": pick_rate_row(lane_rows, weight)})
     return results
 
 
@@ -114,6 +148,62 @@ def _earlier_than(bill: FreightBill):
     )
 
 
+async def _shipments(db: AsyncSession, tenant_id: str, references: set[str]) -> dict[str, tuple[dict, list[dict]]]:
+    """Shipment and its BOLs by ID, with the name of the carrier it was booked with."""
+    if not references:
+        return {}
+    rows = (await db.execute(
+        select(Shipment, Carrier.name)
+        .outerjoin(Carrier, and_(Carrier.tenant_id == Shipment.tenant_id, Carrier.id == Shipment.carrier_id))
+        .where(Shipment.tenant_id == tenant_id, Shipment.id.in_(references))
+    )).all()
+    found = {s.id: ({**shipment_dict(s), "carrier_name": name}, []) for s, name in rows}
+    if found:
+        for bol in (await db.execute(select(BillOfLading).where(
+            BillOfLading.tenant_id == tenant_id, BillOfLading.shipment_id.in_(found),
+        ).order_by(BillOfLading.delivery_date.asc(), BillOfLading.id.asc()))).scalars():
+            found[bol.shipment_id][1].append(bol_dict(bol))
+    return found
+
+
+def _claim(bill: FreightBill, line: FreightBillLine) -> Claim | None:
+    """What an earlier line still claims. A bill paid only in part gave up the rest."""
+    extras = [(extra["type"], extra["amount"]) for extra in line.extra_charges or []]
+    if bill.reviewer_decision == "approve_payable" and line.payable_amount is not None:
+        if not line.payable_amount:
+            return None
+        extras = [(c["type"], c["payable"]) for c in line.charges or [] if c["type"] not in ("base", "fuel")]
+    return Claim(bill.id, line.line_number, line.shipment_reference, normalize_bill_number(line.lr_number),
+                 float(line.billed_weight_kg or 0), extras)
+
+
+async def _earlier_claims(
+    db: AsyncSession, tenant_id: str, bill_id: str, this_bill: FreightBill | None,
+    carrier_id: str | None, references: set[str], receipts: set[str],
+) -> list[Claim]:
+    """Lines of earlier bills on the same shipments, or from the same carrier with the same lorry receipt."""
+    same = []
+    if references:
+        same.append(FreightBillLine.shipment_reference.in_(references))
+    if receipts and carrier_id:
+        number = func.regexp_replace(func.upper(FreightBillLine.lr_number), "[^A-Z0-9]", "", "g")
+        same.append(and_(FreightBill.carrier_id == carrier_id, number.in_(receipts)))
+    if not same:
+        return []
+    query = (
+        select(FreightBill, FreightBillLine)
+        .join(FreightBillLine, and_(FreightBillLine.tenant_id == FreightBill.tenant_id,
+                                    FreightBillLine.freight_bill_id == FreightBill.id))
+        .where(FreightBill.tenant_id == tenant_id, FreightBill.id != bill_id,
+               FreightBill.status != FreightBillStatus.rejected, or_(*same))
+        .order_by(FreightBill.created_at.asc(), FreightBill.id.asc(), FreightBillLine.line_number.asc())
+    )
+    if this_bill is not None and this_bill.created_at is not None:
+        query = query.where(_earlier_than(this_bill))
+    claims = [_claim(bill, line) for bill, line in (await db.execute(query)).all()]
+    return [claim for claim in claims if claim]
+
+
 async def load_audit_context(
     db: AsyncSession,
     tenant_id: str,
@@ -122,45 +212,44 @@ async def load_audit_context(
     carrier_id: str | None,
 ) -> AuditContext:
     tenant_id = normalize_tenant_id(tenant_id)
-    ctx = AuditContext()
-    ctx.carrier = await get_carrier(db, tenant_id, carrier_id)
-
+    ctx = AuditContext(carrier=await get_carrier(db, tenant_id, carrier_id))
     this_bill = (await db.execute(select(FreightBill).where(
         FreightBill.tenant_id == tenant_id, FreightBill.id == bill_id,
     ))).scalars().first()
 
-    shipment_ref = bill.get("shipment_reference")
-    if shipment_ref:
-        shipment = (await db.execute(select(Shipment).where(
-            Shipment.tenant_id == tenant_id, Shipment.id == shipment_ref,
-        ))).scalars().first()
-        if shipment:
-            booked_with = await get_carrier(db, tenant_id, shipment.carrier_id)
-            ctx.shipment = {**shipment_dict(shipment), "carrier_name": (booked_with or {}).get("name")}
-            bols = (await db.execute(select(BillOfLading).where(
-                BillOfLading.tenant_id == tenant_id, BillOfLading.shipment_id == shipment_ref,
-            ).order_by(BillOfLading.delivery_date.asc(), BillOfLading.id.asc()))).scalars().all()
-            ctx.bols = [bol_dict(b) for b in bols]
+    bills = line_bills(bill)
+    references = {b["shipment_reference"] for b in bills if b.get("shipment_reference")}
+    shipments = await _shipments(db, tenant_id, references)
+    receipts = {normalize_bill_number(b.get("lr_number")) for b in bills} - {""}
+    claims = await _earlier_claims(db, tenant_id, bill_id, this_bill, carrier_id, references, receipts)
+    contracts = [contract_dict(cc) for cc in (await db.execute(select(CarrierContract).where(
+        CarrierContract.tenant_id == tenant_id, CarrierContract.carrier_id == carrier_id,
+    ).order_by(CarrierContract.effective_date.asc(), CarrierContract.id.asc()))).scalars()] if carrier_id else []
 
-        query = select(FreightBill.id, FreightBillLine.billed_weight_kg, FreightBillLine.extra_charges).join(
-            FreightBillLine, and_(FreightBillLine.tenant_id == FreightBill.tenant_id,
-                                  FreightBillLine.freight_bill_id == FreightBill.id),
-        ).where(
-            FreightBill.tenant_id == tenant_id,
-            FreightBillLine.shipment_reference == shipment_ref,
-            FreightBill.id != bill_id,
-            FreightBill.status != FreightBillStatus.rejected,
-        )
-        if this_bill is not None and this_bill.created_at is not None:
-            query = query.where(_earlier_than(this_bill))
-        prior = (await db.execute(query.order_by(FreightBill.created_at.asc()))).all()
-        ctx.prior_bill_ids = list(dict.fromkeys(r.id for r in prior))
-        ctx.prior_billed_weight = float(sum(float(r.billed_weight_kg or 0) for r in prior))
-        for extra in (extra for r in prior for extra in r.extra_charges or []):
-            ctx.prior_extra_charges[extra["type"]] = ctx.prior_extra_charges.get(extra["type"], 0.0) + extra["amount"]
+    by_shipment: dict[str, list[Claim]] = {}
+    by_receipt: dict[str, list[Claim]] = {}
 
-    if carrier_id and bill.get("lane"):
-        ctx.contracts = await contracts_for_lane(db, tenant_id, carrier_id, bill, ctx.shipment, ctx.bols)
+    def record(claim: Claim) -> None:
+        if claim.shipment_reference:
+            by_shipment.setdefault(claim.shipment_reference, []).append(claim)
+        if claim.lr_number:
+            by_receipt.setdefault(claim.lr_number, []).append(claim)
+
+    for claim in claims:
+        record(claim)
+    for number, item in enumerate(bills, start=1):
+        line = LineContext(bill=item)
+        reference, receipt = item.get("shipment_reference"), normalize_bill_number(item.get("lr_number"))
+        line.shipment, line.bols = shipments.get(reference, (None, []))
+        for claim in by_shipment.get(reference, []) if reference else []:
+            line.claimed_before(claim)
+        if receipt and line.shipment is None:
+            line.lr_billed_on = list(dict.fromkeys(claim.label for claim in by_receipt.get(receipt, [])))
+        if item.get("lane"):
+            line.contracts = contracts_for_lane(contracts, item, line.shipment, line.bols)
+        ctx.lines.append(line)
+        record(Claim(None, item.get("line_number") or number, reference, receipt, float(item.get("billed_weight_kg") or 0),
+                     [(extra["type"], extra["amount"]) for extra in item.get("extra_charges") or []]))
 
     earlier = (_earlier_than(this_bill),) if this_bill is not None and this_bill.created_at is not None else ()
     record_name = ctx.carrier.get("name") if ctx.carrier else None

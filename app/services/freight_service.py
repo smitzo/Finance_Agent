@@ -14,7 +14,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.agent.scoring import unique_findings
+from app.agent.settlement import summary
 from app.models.db_models import FreightBill, FreightBillStatus, AuditLog
+from app.services.bill_lines import clear_settlement, header_totals, store_settlement
 from app.services.checkpoint_cleanup import forget_threads
 from app.services.duplicates import carrier_identity, find_duplicate_bills
 from app.tenancy import normalize_tenant_id
@@ -45,7 +48,7 @@ INGEST_ALLOWED_FIELDS = {
 
 def _map_decision_to_status(decision: str | None) -> FreightBillStatus:
     value = (decision or "").strip().lower()
-    if value in {"auto_approve", "approve", "approved"}:
+    if value in {"auto_approve", "approve", "approved", "approve_payable"}:
         return FreightBillStatus.approved
     if value in {"dispute", "disputed"}:
         return FreightBillStatus.disputed
@@ -82,10 +85,13 @@ async def list_review_queue(
 async def create_bill(db: AsyncSession, bill_data: dict, tenant_id: str | None = None) -> FreightBill:
     tenant_id = normalize_tenant_id(tenant_id or bill_data.get("tenant_id"))
     bill_data = {**bill_data, "tenant_id": tenant_id}
+    lines = bill_data.pop("lines", None)
     known_data = {k: v for k, v in bill_data.items() if k in INGEST_ALLOWED_FIELDS}
     extra_data = {k: v for k, v in bill_data.items() if k not in INGEST_ALLOWED_FIELDS}
 
-    fb = FreightBill(**known_data)
+    if lines:
+        known_data.update(header_totals(lines))
+    fb = FreightBill(lines=lines, **known_data)
     if extra_data:
         fb.evidence = {"payload_extra_fields": extra_data}
         logger.info("[%s] Preserved %d extra payload fields in evidence", known_data.get("id", "unknown"), len(extra_data))
@@ -147,7 +153,9 @@ async def persist_result(
         logger.warning(f"persist_result: bill {bill_id} not found")
         return
 
-    findings = state.get("findings", [])
+    findings = unique_findings(state.get("findings", []))
+    many = bool(state.get("lines"))
+    settled = state.get("settlement")
     decision = state.get("reviewer_decision") or state.get("decision")
     confidence = state.get("confidence", 0.0)
     explanation = state.get("explanation", "")
@@ -155,15 +163,17 @@ async def persist_result(
 
     if interrupted and not explanation:
         # The agent writes its explanation after the review step; say now why it paused.
-        issues = [
-            f.get("message") for f in findings
-            if isinstance(f, dict) and f.get("severity") in ("error", "warn") and f.get("message")
-        ]
+        problems = [f for f in findings if f.get("severity") in ("error", "warn") and f.get("message")]
+        if many:
+            problems.sort(key=lambda f: f["severity"] != "error")
+        issues = [f"Line {f['line']}: {f['message']}" if f.get("line") else f["message"] for f in problems]
         explanation = (
             "Paused for review: " + "; ".join(issues[:3]) + ("." if not issues[-1].endswith(".") else "")
             if issues
             else f"Paused for review: confidence {confidence:.0%} is below the automatic approval threshold."
         )
+        if many and settled:
+            explanation = f"{summary(settled)}. {explanation}"
 
     fb.confidence_score = confidence
     fb.risk_score = (state.get("risk_assessment") or {}).get("score")
@@ -171,7 +181,8 @@ async def persist_result(
     fb.decision_reason = explanation
     existing_evidence = fb.evidence or {}
     result_evidence = {
-        "findings": list({f["code"]: f for f in findings}.values()),
+        # Hundreds of lines would store thousands of passed checks; their amounts say the same.
+        "findings": [f for f in findings if not (f.get("line") and f["severity"] == "ok")],
         "scoring_policy": state.get("scoring_policy", existing_evidence.get("scoring_policy")),
         "risk_assessment": state.get("risk_assessment"),
         "contract_ambiguous": bool(state.get("contract_ambiguous")),
@@ -183,6 +194,13 @@ async def persist_result(
         "prior_bill_ids": state.get("prior_bill_ids", []),
         "graph_anomalies": state.get("graph_anomalies", []),
     }
+    if many:
+        result_evidence["lines"] = [_line_evidence(part) for part in state["lines"]]
+    else:
+        existing_evidence = {k: v for k, v in existing_evidence.items() if k != "lines"}
+    if settled:
+        result_evidence["settlement"] = {k: v for k, v in settled.items() if k != "lines"}
+        await store_settlement(db, tenant_id, bill_id, settled)
     matched_carrier_id = state.get("carrier_id") if not fb.carrier_id else None
     if matched_carrier_id:
         result_evidence["carrier_match"] = {
@@ -198,6 +216,8 @@ async def persist_result(
     else:
         fb.status = _map_decision_to_status(decision)
     fb.approved_amount = fb.total_amount if fb.status == FreightBillStatus.approved else None
+    if decision == "approve_payable":
+        fb.approved_amount = settled["payable"]
     fb.processing_completed_at = datetime.utcnow()
 
     for ev in audit_events[audit_from:]:
@@ -212,6 +232,23 @@ async def persist_result(
     logger.info(f"[{bill_id}] Persisted: status={fb.status}, confidence={confidence:.2f}, decision={decision}")
     if matched_carrier_id:
         await adopt_matched_carrier(db, tenant_id, bill_id, matched_carrier_id)
+
+
+def _line_evidence(part: dict) -> dict:
+    """What decided one line of a long bill, without repeating whole records."""
+    contract = part.get("chosen_contract")
+    shipment = part.get("shipment")
+    return {
+        "line": part["bill"]["line_number"],
+        "contract": {k: contract.get(k) for k in ("id", "effective_date", "expiry_date", "matched_rate_row")} if contract else None,
+        "contract_ambiguous": bool(part.get("contract_ambiguous")),
+        "ambiguity_note": part.get("ambiguity_note"),
+        "shipment": {k: shipment.get(k) for k in ("id", "shipment_date", "status", "total_weight_kg")} if shipment else None,
+        "bols_count": len(part.get("bols") or []),
+        "delivered_weight_kg": round(sum(b.get("actual_weight_kg") or 0 for b in part.get("bols") or []), 3),
+        "prior_billed_weight": part.get("prior_billed_weight", 0),
+        "prior_bill_ids": part.get("prior_bill_ids") or [],
+    }
 
 
 async def adopt_matched_carrier(db: AsyncSession, tenant_id: str, bill_id: str, carrier_id: str) -> bool:
@@ -293,6 +330,14 @@ async def apply_reviewer_decision(
     if fb.status != FreightBillStatus.awaiting_review or not fb.thread_id:
         raise InvalidBillState(f"Bill {bill_id} is not awaiting review (current: {fb.status.value if fb.status else 'unknown'})")
 
+    if reviewer_decision == "approve_payable":
+        payable = ((fb.evidence or {}).get("settlement") or {}).get("payable")
+        if payable is None:
+            raise InvalidBillState(f"Bill {bill_id} has no payable amount yet; re-audit it first")
+        if not 0 < payable < float(fb.total_amount or 0):
+            raise InvalidBillState(
+                f"Bill {bill_id} has no part to pay separately: ₹{payable:,.2f} of ₹{float(fb.total_amount or 0):,.2f} is payable")
+
     fb.reviewer_decision = reviewer_decision
     fb.reviewer_notes = reviewer_notes
     fb.reviewed_by = reviewer
@@ -317,7 +362,7 @@ STALE_PENDING_SECONDS = 120
 RESULT_EVIDENCE_KEYS = {
     "findings", "chosen_contract", "ambiguity_note", "shipment", "bols_count",
     "prior_billed_weight", "prior_bill_ids", "graph_anomalies",
-    "scoring_policy", "risk_assessment", "contract_ambiguous", "carrier_match",
+    "scoring_policy", "risk_assessment", "contract_ambiguous", "carrier_match", "settlement", "lines",
 }
 
 
@@ -362,6 +407,7 @@ async def reset_for_reaudit(
     fb.processing_started_at = None
     fb.processing_completed_at = None
     fb.evidence = {k: v for k, v in (fb.evidence or {}).items() if k not in RESULT_EVIDENCE_KEYS} or None
+    await clear_settlement(db, tenant_id, bill_id)
     if correlation_id:
         fb.correlation_id = correlation_id
     db.add(AuditLog(
