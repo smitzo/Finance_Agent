@@ -6,7 +6,7 @@ const SLAB_GAP_KG = 1;
 const startOf = (row: RateRow) => row.min_weight_kg ?? 0;
 
 /** Weight by size, when the contract charges it and the shipment's volume is recorded. */
-export function volumetricWeight(shipment: Shipment | null, contract: Contract | null): number {
+function volumetricWeight(shipment: Shipment | null, contract: Contract | null): number {
   if (!shipment?.volume_m3 || !contract?.volumetric_divisor) return 0;
   return Math.round((shipment.volume_m3 * 1e8) / contract.volumetric_divisor) / 100;
 }

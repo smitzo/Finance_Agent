@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type AsyncState<T> = {
+type AsyncState<T> = {
   data: T | null;
   error: string | null;
   loading: boolean;
@@ -43,7 +43,7 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[]): AsyncSta
   return { data, error, loading, reload };
 }
 
-export type PollingState = {
+type PollingState = {
   /** True once polling stopped after `maxMs` while still active. */
   stalled: boolean;
   /** Poll now and start a new `maxMs` window. */

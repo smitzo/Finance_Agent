@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import and_, case, func, select, text
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import FreightBill, FreightBillLine, FreightBillStatus
@@ -24,22 +24,6 @@ from app.tenancy import normalize_tenant_id
 
 HELD_STATUSES = (FreightBillStatus.awaiting_review, FreightBillStatus.disputed, FreightBillStatus.failed)
 IN_FLIGHT_STATUSES = (FreightBillStatus.pending, FreightBillStatus.processing)
-
-_TOP_EXCEPTIONS_SQL = text("""
-    SELECT f.value->>'code' AS code, count(*) AS n
-    FROM freight_bills b
-    CROSS JOIN LATERAL json_array_elements(
-        CASE WHEN json_typeof(b.evidence->'findings') = 'array' THEN b.evidence->'findings' ELSE '[]'::json END
-    ) AS f(value)
-    WHERE b.tenant_id = :tenant_id AND f.value->>'severity' IN ('error', 'warn')
-      AND (CAST(:date_from AS text) IS NULL OR b.bill_date >= CAST(:date_from AS text))
-      AND (CAST(:date_to AS text) IS NULL OR b.bill_date <= CAST(:date_to AS text))
-      AND (CAST(:carrier_id AS text) IS NULL OR b.carrier_id = CAST(:carrier_id AS text))
-    GROUP BY 1
-    ORDER BY n DESC, code
-    LIMIT :limit
-""")
-
 
 _RECOVERED = case(
     (FreightBill.resolution == "credit_note", FreightBill.total_amount - FreightBill.approved_amount),
@@ -114,11 +98,12 @@ async def get_metrics(
     now = datetime.utcnow()
     oldest_hours = round((now - oldest).total_seconds() / 3600, 1) if oldest else None
 
+    codes = select(func.unnest(FreightBill.issue_codes).label("code")).where(scope).subquery()
     top_exceptions = [
         {"code": code, "count": n}
-        for code, n in (await db.execute(_TOP_EXCEPTIONS_SQL, {
-            "tenant_id": tenant_id, "limit": 8, "date_from": date_from, "date_to": date_to, "carrier_id": carrier_id,
-        })).all()
+        for code, n in (await db.execute(
+            select(codes.c.code, func.count()).group_by(codes.c.code).order_by(func.count().desc(), codes.c.code).limit(8)
+        )).all()
     ]
 
     carrier_name = func.coalesce(func.max(FreightBill.carrier_name), "Unknown carrier")

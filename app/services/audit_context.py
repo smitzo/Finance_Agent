@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Row, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import (
@@ -28,7 +28,7 @@ from app.models.db_models import (
     Shipment,
 )
 from app.agent.rules import normalize_bill_number, pick_rate_row, rating_weight
-from app.services.duplicates import CarrierIdentity, find_duplicate_bills
+from app.services.duplicates import CarrierIdentity, find_duplicate_bills, normalized_column
 from app.tenancy import normalize_tenant_id
 
 
@@ -140,7 +140,7 @@ def contracts_for_lane(contracts: list[dict], bill: dict, shipment: dict | None,
     return results
 
 
-def _earlier_than(bill: FreightBill):
+def _earlier_than(bill: Row):
     return or_(
         FreightBill.created_at < bill.created_at,
         and_(FreightBill.created_at == bill.created_at, FreightBill.id < bill.id),
@@ -165,41 +165,43 @@ async def _shipments(db: AsyncSession, tenant_id: str, references: set[str]) -> 
     return found
 
 
-def _claim(bill: FreightBill, line: FreightBillLine) -> Claim | None:
+def _claim(bill_id: str, reviewer_decision: str | None, line: FreightBillLine) -> Claim | None:
     """What an earlier line still claims. A bill paid only in part gave up the rest."""
     extras = [(extra["type"], extra["amount"]) for extra in line.extra_charges or []]
-    if bill.reviewer_decision == "approve_payable" and line.payable_amount is not None:
+    if reviewer_decision == "approve_payable" and line.payable_amount is not None:
         if not line.payable_amount:
             return None
         extras = [(c["type"], c["payable"]) for c in line.charges or [] if c["type"] not in ("base", "fuel")]
-    return Claim(bill.id, line.line_number, line.shipment_reference, normalize_bill_number(line.lr_number),
+    return Claim(bill_id, line.line_number, line.shipment_reference, normalize_bill_number(line.lr_number),
                  float(line.billed_weight_kg or 0), extras)
 
 
 async def _earlier_claims(
-    db: AsyncSession, tenant_id: str, bill_id: str, this_bill: FreightBill | None,
+    db: AsyncSession, tenant_id: str, bill_id: str, this_bill: Row | None,
     carrier_id: str | None, references: set[str], receipts: set[str],
 ) -> list[Claim]:
     """Lines of earlier bills on the same shipments, or from the same carrier with the same lorry receipt."""
-    same = []
-    if references:
-        same.append(FreightBillLine.shipment_reference.in_(references))
+    shipment, receipt = FreightBillLine.shipment_reference.in_(references), None
     if receipts and carrier_id:
-        number = func.regexp_replace(func.upper(FreightBillLine.lr_number), "[^A-Z0-9]", "", "g")
-        same.append(and_(FreightBill.carrier_id == carrier_id, number.in_(receipts)))
-    if not same:
+        receipt = normalized_column(FreightBillLine.lr_number).in_(receipts)
+    if receipt is not None:
+        # "shipment, or receipt and carrier", with the lines' own conditions together so both indexes apply.
+        same = and_(or_(shipment, receipt), or_(shipment, FreightBill.carrier_id == carrier_id))
+    elif references:
+        same = shipment
+    else:
         return []
     query = (
-        select(FreightBill, FreightBillLine)
+        select(FreightBill.id, FreightBill.reviewer_decision, FreightBillLine)
         .join(FreightBillLine, and_(FreightBillLine.tenant_id == FreightBill.tenant_id,
                                     FreightBillLine.freight_bill_id == FreightBill.id))
         .where(FreightBill.tenant_id == tenant_id, FreightBill.id != bill_id,
-               FreightBill.status != FreightBillStatus.rejected, or_(*same))
+               FreightBill.status != FreightBillStatus.rejected, same)
         .order_by(FreightBill.created_at.asc(), FreightBill.id.asc(), FreightBillLine.line_number.asc())
     )
     if this_bill is not None and this_bill.created_at is not None:
         query = query.where(_earlier_than(this_bill))
-    claims = [_claim(bill, line) for bill, line in (await db.execute(query)).all()]
+    claims = [_claim(*row) for row in (await db.execute(query)).all()]
     return [claim for claim in claims if claim]
 
 
@@ -212,9 +214,9 @@ async def load_audit_context(
 ) -> AuditContext:
     tenant_id = normalize_tenant_id(tenant_id)
     ctx = AuditContext(carrier=await get_carrier(db, tenant_id, carrier_id))
-    this_bill = (await db.execute(select(FreightBill).where(
+    this_bill = (await db.execute(select(FreightBill.id, FreightBill.created_at).where(
         FreightBill.tenant_id == tenant_id, FreightBill.id == bill_id,
-    ))).scalars().first()
+    ))).first()
 
     bills = line_bills(bill)
     references = {b["shipment_reference"] for b in bills if b.get("shipment_reference")}
@@ -257,5 +259,5 @@ async def load_audit_context(
         CarrierIdentity.of(carrier_id, bill.get("carrier_name"), record_name),
         exclude_bill_id=bill_id, include_rejected=False, extra_conditions=earlier,
     )
-    ctx.duplicate_bill_ids = [row.id for row in duplicates]
+    ctx.duplicate_bill_ids = duplicates
     return ctx

@@ -23,7 +23,7 @@ type Pagination = {
 };
 
 /** Checkbox selection for bulk actions; ids persist across pages until cleared. */
-export type Selection<T> = {
+type Selection<T> = {
   selected: ReadonlySet<string>;
   onChange: (next: Set<string>) => void;
   /** Rows that cannot take any bulk action are shown without a checkbox. */

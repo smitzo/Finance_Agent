@@ -40,7 +40,7 @@ from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workf
 from app.services.admin_data_service import clear_all_data
 from app.services.bill_export import LAYOUTS, stream_bills_csv
 from app.services.bill_lines import line_values, load_lines, mirror_single_line, replace_lines
-from app.services.bill_views import bill_detail, bill_summary
+from app.services.bill_views import WITHOUT_EVIDENCE, bill_detail, bill_summary
 from app.services.checkpoint_cleanup import forget_threads
 from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
 from app.services.freight_service import (
@@ -261,7 +261,7 @@ async def _ingest_one_bill(
         logger.info(
             "[%s] Duplicate bill detected before agent run (matches existing id=%s)",
             bill_id,
-            duplicate.id,
+            duplicate,
         )
         return {
             "id": bill_id,
@@ -269,7 +269,7 @@ async def _ingest_one_bill(
             "status": "duplicate_bill",
             "error": (
                 f"Duplicate bill_number '{bill_data['bill_number']}' "
-                f"for carrier (existing id={duplicate.id})"
+                f"for carrier (existing id={duplicate})"
             ),
         }
     extra_keys = sorted(bill_data.keys() - INGEST_ALLOWED_FIELDS - {"lines"})
@@ -528,7 +528,7 @@ async def list_freight_bills(
     where = filters.where(tenant_id)
     total = (await db.execute(select(func.count()).select_from(FreightBill).where(*where))).scalar_one()
     rows = (await db.execute(
-        select(FreightBill).where(*where).order_by(*filters.order_by).limit(limit).offset(offset)
+        select(FreightBill).options(WITHOUT_EVIDENCE).where(*where).order_by(*filters.order_by).limit(limit).offset(offset)
     )).scalars().all()
     return {"items": [bill_summary(fb) for fb in rows], "total": total, "limit": limit, "offset": offset}
 
@@ -623,7 +623,7 @@ async def correct_freight_bill(
         exclude_bill_id=bill_id,
     )
     if duplicate:
-        raise HTTPException(status_code=409, detail=f"Bill number {new_number} is already used by {duplicate.id}")
+        raise HTTPException(status_code=409, detail=f"Bill number {new_number} is already used by {duplicate}")
 
     try:
         fb = await reset_for_reaudit(

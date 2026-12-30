@@ -207,7 +207,7 @@ async def test_duplicate_matching_keeps_ingest_and_audit_eligibility_separate(te
     name = "  KONKAN Roadways Pvt Ltd "
     async with AsyncSessionLocal() as db:
         match = await find_duplicate_bill(db, tenant_id, "inv 1", None, name, exclude_bill_id=current)
-        assert match.id == rejected
+        assert match == rejected
         assert await find_duplicate_bill(db, tenant_id, "inv 1", "other", name) is None
         context = await load_audit_context(db, tenant_id, current, {"bill_number": "inv-1", "carrier_name": name}, None)
         assert context.duplicate_bill_ids == []

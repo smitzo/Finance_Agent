@@ -40,7 +40,7 @@ export const API_BASE = import.meta.env.VITE_API_BASE || "/api";
 /** Fired on window after any successful change, so shared counts (the sidebar) can refresh. */
 export const DATA_CHANGED_EVENT = "freightflow:data-changed";
 
-export class ApiError extends Error {
+class ApiError extends Error {
   status: number;
 
   constructor(status: number, message: string) {
@@ -111,7 +111,7 @@ function buildQuery(query?: Query) {
 }
 
 /** Turn a FastAPI error body (string detail or validation list) into one readable sentence. */
-export function readableError(body: unknown, status: number): string {
+function readableError(body: unknown, status: number): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string") return detail;
@@ -229,7 +229,7 @@ async function request<T>(
   return parsed as T;
 }
 
-export type BillQuery = {
+type BillQuery = {
   status?: string[];
   q?: string;
   carrier_id?: string;
@@ -241,7 +241,7 @@ export type BillQuery = {
   offset?: number;
 };
 
-export type MetricsQuery = { date_from?: string; date_to?: string; carrier_id?: string };
+type MetricsQuery = { date_from?: string; date_to?: string; carrier_id?: string };
 export type BulkBillAction = "approve" | "approve_payable" | "dispute" | "reject" | "reaudit" | "delete";
 export type BulkResult = {
   action: string;

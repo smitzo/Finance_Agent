@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
  * has a table view next to it on the page.
  */
 
-export type ColumnDatum = { key: string; label: string; value: number; tooltip: ReactNode };
+type ColumnDatum = { key: string; label: string; value: number; tooltip: ReactNode };
 
 export function ColumnChart({ data, formatValue, ariaLabel }: { data: ColumnDatum[]; formatValue: (value: number) => string; ariaLabel: string }) {
   const [active, setActive] = useState<string | null>(null);
@@ -68,7 +68,7 @@ export function ColumnChart({ data, formatValue, ariaLabel }: { data: ColumnDatu
   );
 }
 
-export type BarDatum = { key: string; label: ReactNode; value: number; display: string; detail?: ReactNode; href?: string };
+type BarDatum = { key: string; label: ReactNode; value: number; display: string; detail?: ReactNode; href?: string };
 
 /** Horizontal bars ranked by value, labelled directly (no legend, no axis needed). */
 export function BarList({ data, empty }: { data: BarDatum[]; empty: ReactNode }) {

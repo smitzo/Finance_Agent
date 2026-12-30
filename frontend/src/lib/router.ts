@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type Route = {
+type Route = {
   /** Path segments without the leading "#/" e.g. ["invoices", "FB-1"]. */
   segments: string[];
   params: URLSearchParams;

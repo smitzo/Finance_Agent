@@ -89,12 +89,7 @@ class AuthenticatedUser:
     email: str | None = None
     user_id: str | None = None
     is_demo: bool = False
-    is_bootstrap: bool = False
     session_hash: str | None = None
-
-    @property
-    def is_admin(self) -> bool:
-        return self.role == "admin"
 
     def has_role(self, minimum: str) -> bool:
         return ROLE_RANK.get(self.role, -1) >= ROLE_RANK[minimum]
@@ -128,7 +123,6 @@ def bootstrap_identity(username: str, password: str, tenant_id: str) -> Authenti
             tenant_id=tenant_id,
             display_name="Demo administrator",
             is_demo=True,
-            is_bootstrap=True,
         )
     return None
 
@@ -190,7 +184,6 @@ async def _session_user(db: AsyncSession, token: str) -> AuthenticatedUser:
         email=email,
         user_id=row.user_id,
         is_demo=row.tenant_id == settings.demo_tenant_id and row.user_id is None,
-        is_bootstrap=row.user_id is None,
         session_hash=token_hash,
     )
 

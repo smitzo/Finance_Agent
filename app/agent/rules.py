@@ -30,9 +30,6 @@ from app.config import get_settings
 
 settings = get_settings()
 
-# Kept for backward compatibility with callers that imported the constant.
-TOLERANCE = 0.02
-
 VALID_GST_RATES_PERCENT = (5.0, 18.0)
 # Rates no longer in force, with the first day they stopped applying.
 ENDED_GST_RATES_PERCENT = {12.0: date(2025, 9, 22)}
@@ -45,26 +42,6 @@ class Finding:
     severity: str          # "ok" | "warn" | "error"
     message: str
     detail: dict = field(default_factory=dict)
-
-
-@dataclass
-class ValidationResult:
-    findings: list[Finding] = field(default_factory=list)
-
-    @property
-    def errors(self):
-        return [f for f in self.findings if f.severity == "error"]
-
-    @property
-    def warnings(self):
-        return [f for f in self.findings if f.severity == "warn"]
-
-    @property
-    def oks(self):
-        return [f for f in self.findings if f.severity == "ok"]
-
-    def add(self, finding: Finding):
-        self.findings.append(finding)
 
 
 # Helpers
@@ -801,17 +778,3 @@ def check_total_amount(bill: dict) -> Finding:
         message=f"Total ₹{total} ≠ base+fsc{'+extras' if extras else ''}+gst = ₹{expected} (difference ₹{_money(total - expected)})",
         detail={"total": total, "expected": expected, "difference": _money(total - expected)},
     )
-
-
-# Confidence score
-
-def compute_confidence(result: ValidationResult) -> float:
-    """
-    Score from 0.0 to 1.0 based on findings.
-    - Start at 1.0
-    - Each error deducts 0.25 (floored at 0)
-    - Each warning deducts 0.08
-    - Genuine contract ambiguity deducts 0.15 separately (applied in decide node)
-    """
-    from app.agent.scoring import ScoringPolicy, confidence_score
-    return confidence_score([{"code": f.code, "severity": f.severity} for f in result.findings], ScoringPolicy())

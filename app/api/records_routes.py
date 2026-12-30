@@ -35,7 +35,7 @@ from app.models.db_models import (
     Shipment,
 )
 from app.services.bill_lines import has_line
-from app.services.bill_views import bill_summary
+from app.services.bill_views import WITHOUT_EVIDENCE, bill_summary
 
 router = APIRouter(tags=["Records"])
 settings = get_settings()
@@ -625,7 +625,7 @@ async def _shipment_detail(db: AsyncSession, tenant_id: str, shipment_id: str) -
     bols = (await db.execute(select(BillOfLading).where(
         BillOfLading.tenant_id == tenant_id, BillOfLading.shipment_id == shipment_id,
     ).order_by(BillOfLading.delivery_date.asc(), BillOfLading.id.asc()))).scalars().all()
-    bills = (await db.execute(select(FreightBill).where(
+    bills = (await db.execute(select(FreightBill).options(WITHOUT_EVIDENCE).where(
         FreightBill.tenant_id == tenant_id, has_line(FreightBillLine.shipment_reference == shipment_id),
     ).order_by(FreightBill.created_at.asc()))).scalars().all()
     data["bols"] = [bol_row(b) for b in bols]

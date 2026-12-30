@@ -107,8 +107,8 @@ async def find_duplicate_bill(
     carrier_id: str | None,
     carrier_name: str | None,
     exclude_bill_id: str | None = None,
-) -> FreightBill | None:
-    """The earliest bill with the same normalized number from the same carrier (see ``duplicates``)."""
+) -> str | None:
+    """ID of the earliest bill with the same normalized number from the same carrier (see ``duplicates``)."""
     tenant_id = normalize_tenant_id(tenant_id)
     carrier = await carrier_identity(db, tenant_id, carrier_id, carrier_name)
     matches = await find_duplicate_bills(db, tenant_id, bill_number, carrier, exclude_bill_id=exclude_bill_id)
@@ -150,7 +150,7 @@ async def persist_result(
     tenant_id = normalize_tenant_id(tenant_id or state.get("tenant_id"))
     fb = await get_bill(db, bill_id, tenant_id)
     if not fb:
-        logger.warning(f"persist_result: bill {bill_id} not found")
+        logger.warning("[%s] Result not stored: the bill no longer exists", bill_id)
         return
 
     findings = unique_findings(state.get("findings", []))
@@ -228,7 +228,7 @@ async def persist_result(
         ))
 
     await db.commit()
-    logger.info(f"[{bill_id}] Persisted: status={fb.status}, confidence={confidence:.2f}, decision={decision}")
+    logger.info("[%s] Persisted: status=%s, confidence=%.2f, decision=%s", bill_id, fb.status, confidence, decision)
     if matched_carrier_id:
         await adopt_matched_carrier(db, tenant_id, bill_id, matched_carrier_id)
 
@@ -330,7 +330,7 @@ async def apply_reviewer_decision(
         raise InvalidBillState(f"Bill {bill_id} is not awaiting review (current: {fb.status.value if fb.status else 'unknown'})")
 
     if reviewer_decision == "approve_payable":
-        payable = ((fb.evidence or {}).get("settlement") or {}).get("payable")
+        payable = fb.payable_amount
         if payable is None:
             raise InvalidBillState(f"Bill {bill_id} has no payable amount yet; re-audit it first")
         if not 0 < payable < float(fb.total_amount or 0):

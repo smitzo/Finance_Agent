@@ -6,13 +6,11 @@ Run with: pytest app/tests/test_agent.py -v
 
 import pytest
 from app.agent.rules import (
-    ValidationResult, Finding,
     check_duplicate, check_carrier_known, check_contract_active,
-    check_rate, check_min_weight, check_fuel_surcharge, check_base_charge,
-    check_weight_vs_bol, check_total_amount,
-    compute_confidence,
+    check_rate, check_min_weight, check_fuel_surcharge, check_weight_vs_bol, check_total_amount,
 )
 from app.agent.agent import validate
+from app.agent.scoring import ScoringPolicy, confidence_score
 
 
 # check_duplicate 
@@ -255,30 +253,12 @@ def test_total_inconsistent():
 
 # confidence scoring 
 
-def test_confidence_all_ok():
-    vr = ValidationResult()
-    vr.add(Finding("A", "ok", "good"))
-    vr.add(Finding("B", "ok", "good"))
-    assert compute_confidence(vr) == 1.0
-
-
-def test_confidence_one_error():
-    vr = ValidationResult()
-    vr.add(Finding("A", "error", "bad"))
-    assert compute_confidence(vr) == pytest.approx(0.75, abs=0.01)
-
-
-def test_confidence_floored():
-    vr = ValidationResult()
-    for i in range(10):
-        vr.add(Finding(f"E{i}", "error", "bad"))
-    assert compute_confidence(vr) == 0.0
-
-
-def test_confidence_mixed():
-    vr = ValidationResult()
-    vr.add(Finding("A", "error", "bad"))   # -0.25
-    vr.add(Finding("B", "warn", "meh"))    # -0.08
-    vr.add(Finding("C", "ok", "good"))
-    expected = round(1.0 - 0.25 - 0.08, 3)
-    assert compute_confidence(vr) == pytest.approx(expected, abs=0.001)
+@pytest.mark.parametrize("severities,expected", [
+    (["ok", "ok"], 1.0),
+    (["error"], 0.75),
+    (["error"] * 10, 0.0),
+    (["error", "warn", "ok"], 0.67),
+])
+def test_confidence(severities, expected):
+    findings = [{"code": f"C{n}", "severity": severity} for n, severity in enumerate(severities)]
+    assert confidence_score(findings, ScoringPolicy()) == expected

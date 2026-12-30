@@ -10,7 +10,8 @@ from sqlalchemy import (
     ForeignKey, ForeignKeyConstraint, PrimaryKeyConstraint, Enum as SAEnum, UniqueConstraint, Index,
 )
 from sqlalchemy import func, text
-from sqlalchemy.orm import DeclarativeBase, relationship
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import DeclarativeBase, relationship, validates
 import enum
 
 from app.workflows import FREIGHT_AUDIT
@@ -24,7 +25,6 @@ class PartnerFirm(Base):
     __tablename__ = "partner_firms"
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_partner_firms_tenant_name"),
-        Index("ix_partner_firms_tenant_type", "tenant_id", "firm_type"),
     )
 
     id = Column(String, primary_key=True)
@@ -46,7 +46,6 @@ class Company(Base):
     __tablename__ = "companies"
     __table_args__ = (
         UniqueConstraint("tenant_id", "legal_name", name="uq_companies_tenant_legal_name"),
-        Index("ix_companies_tenant_status", "tenant_id", "status"),
     )
 
     id = Column(String, primary_key=True)
@@ -232,6 +231,19 @@ LINE_INPUT_FIELDS = (
 )
 
 
+# A long bill can have hundreds of issues; lists show the worst, its evidence has all.
+SUMMARY_ISSUES = 20
+
+
+def evidence_issues(evidence: dict | None) -> list[dict]:
+    """The errors, then the warnings, among the saved findings."""
+    issues = [
+        {"code": f["code"], "severity": f["severity"], "message": f.get("message"), **({"line": f["line"]} if f.get("line") else {})}
+        for f in (evidence or {}).get("findings") or [] if f.get("severity") in ("error", "warn")
+    ]
+    return sorted(issues, key=lambda issue: issue["severity"] != "error")
+
+
 class FreightBill(Base):
     """A transporter's bill. Charges, weight, shipment and lane are the totals of
     its lines; GST and the total are charged once per bill."""
@@ -242,9 +254,7 @@ class FreightBill(Base):
         UniqueConstraint("tenant_id", "carrier_id", "bill_number", name="uq_freight_bills_tenant_carrier_bill_number"),
         UniqueConstraint("tenant_id", "workflow_type", "idempotency_key", name="uq_freight_bills_tenant_workflow_idempotency"),
         Index("ix_freight_bills_tenant_status_created", "tenant_id", "status", "created_at"),
-        Index("ix_freight_bills_tenant_workflow_status", "tenant_id", "workflow_type", "status"),
-        Index("ix_freight_bills_tenant_shipment_created", "tenant_id", "shipment_reference", "created_at"),
-        # Duplicate lookups; must match app.services.duplicates.normalized_bill_number_column.
+        # Duplicate lookups; must match app.services.duplicates.normalized_column.
         Index("ix_freight_bills_tenant_bill_number_norm", "tenant_id",
               text("regexp_replace(upper(bill_number), '[^A-Z0-9]', '', 'g')")),
     )
@@ -278,6 +288,10 @@ class FreightBill(Base):
     decision = Column(String(30), nullable=True)
     decision_reason = Column(Text, nullable=True)
     evidence = Column(JSON, nullable=True)
+    # What lists and the dashboard show of the evidence, which can be large. Set with it, never alone.
+    payable_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    issues = Column(JSON, nullable=False, default=list, server_default="[]")               # the worst SUMMARY_ISSUES
+    issue_codes = Column(ARRAY(Text), nullable=False, default=list, server_default="{}")   # one per issue
 
     # Human review
     reviewer_decision = Column(String(30), nullable=True)
@@ -301,7 +315,6 @@ class FreightBill(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-
     # Deleting a bill deletes its lines in the database.
     lines = relationship("FreightBillLine", order_by="FreightBillLine.line_number", lazy="raise",
                          cascade="all, delete-orphan", passive_deletes=True)
@@ -314,6 +327,13 @@ class FreightBill(Base):
         given = lines or [{field: columns.get(field) for field in self.LINE_FIELDS_ON_BILL}]
         self.lines = [FreightBillLine(line_number=number, **line) for number, line in enumerate(given, start=1)]
 
+    @validates("evidence")
+    def _summarise(self, _key: str, evidence: dict | None) -> dict | None:
+        issues = evidence_issues(evidence)
+        self.issues, self.issue_codes = issues[:SUMMARY_ISSUES], [issue["code"] for issue in issues]
+        self.payable_amount = ((evidence or {}).get("settlement") or {}).get("payable")
+        return evidence
+
 
 class FreightBillLine(Base):
     """One lorry receipt on a bill, before GST, and what the audit decided about it."""
@@ -323,6 +343,8 @@ class FreightBillLine(Base):
         ForeignKeyConstraint(["tenant_id", "freight_bill_id"], ["freight_bills.tenant_id", "freight_bills.id"],
                              name="fk_freight_bill_lines_bill", ondelete="CASCADE"),
         Index("ix_freight_bill_lines_shipment", "tenant_id", "shipment_reference"),
+        # Earlier bills of a lorry receipt; must match app.services.duplicates.normalized_column.
+        Index("ix_freight_bill_lines_receipt", "tenant_id", text("regexp_replace(upper(lr_number), '[^A-Z0-9]', '', 'g')")),
     )
 
     tenant_id = Column(String(64), nullable=False)

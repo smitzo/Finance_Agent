@@ -77,7 +77,7 @@ export function BillBulkActions({ selected, onClear, onDone, actions }: {
   );
 }
 
-export type StatusAction = { status: string; label: string; done: string };
+type StatusAction = { status: string; label: string; done: string };
 
 /** Bulk bar for carriers, contracts and shipments: status changes and delete. */
 export function RecordBulkActions({ kind, noun, selected, onClear, onDone, statuses, statusPermission = "records:write" }: {

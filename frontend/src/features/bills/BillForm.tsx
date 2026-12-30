@@ -39,7 +39,7 @@ export type BillFormState = {
 
 let lastKey = 0;
 
-export const emptyLine = (): BillLineState => ({
+const emptyLine = (): BillLineState => ({
   key: (lastKey += 1),
   lr_number: "",
   vehicle_number: "",

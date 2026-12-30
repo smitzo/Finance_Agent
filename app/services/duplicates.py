@@ -51,12 +51,12 @@ async def carrier_identity(
     return CarrierIdentity.of(carrier_id, printed_name, record_name)
 
 
-def normalized_bill_number_column():
-    """Bill number without case or punctuation, written exactly as the expression index
-    ``ix_freight_bills_tenant_bill_number_norm`` (inline constants, not bind parameters,
-    so the planner can match it)."""
+def normalized_column(column):
+    """A number without case or punctuation, written exactly as the expression indexes on
+    bill numbers and lorry receipts (inline constants, not bind parameters, so the planner
+    can match them)."""
     return func.regexp_replace(
-        func.upper(FreightBill.bill_number), literal_column("'[^A-Z0-9]'"), literal_column("''"), literal_column("'g'"),
+        func.upper(column), literal_column("'[^A-Z0-9]'"), literal_column("''"), literal_column("'g'"),
     )
 
 
@@ -69,15 +69,15 @@ async def find_duplicate_bills(
     exclude_bill_id: str | None = None,
     include_rejected: bool = True,
     extra_conditions: tuple = (),
-) -> list[FreightBill]:
-    """Bills with the same normalized number from the same carrier, oldest first."""
+) -> list[str]:
+    """IDs of the bills with the same normalized number from the same carrier, oldest first."""
     normalized = normalize_bill_number(bill_number)
     if not normalized:
         return []
     query = (
-        select(FreightBill, Carrier.name)
+        select(FreightBill.id, FreightBill.carrier_id, FreightBill.carrier_name, Carrier.name)
         .outerjoin(Carrier, and_(Carrier.tenant_id == FreightBill.tenant_id, Carrier.id == FreightBill.carrier_id))
-        .where(FreightBill.tenant_id == tenant_id, normalized_bill_number_column() == normalized, *extra_conditions)
+        .where(FreightBill.tenant_id == tenant_id, normalized_column(FreightBill.bill_number) == normalized, *extra_conditions)
     )
     if exclude_bill_id:
         query = query.where(FreightBill.id != exclude_bill_id)
@@ -85,6 +85,6 @@ async def find_duplicate_bills(
         query = query.where(FreightBill.status != FreightBillStatus.rejected)
     rows = (await db.execute(query.order_by(FreightBill.created_at.asc(), FreightBill.id.asc()))).all()
     return [
-        bill for bill, record_name in rows
-        if carrier.same_as(CarrierIdentity.of(bill.carrier_id, bill.carrier_name, record_name))
+        bill_id for bill_id, carrier_id, printed_name, record_name in rows
+        if carrier.same_as(CarrierIdentity.of(carrier_id, printed_name, record_name))
     ]

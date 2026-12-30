@@ -110,8 +110,7 @@ async def test_invoice_export_applies_filters_and_neutralizes_formulas(api):
     tenant = api.workspace
     await _insert([
         _row(tenant, 1, carrier_name="=HYPERLINK(\"x\")", status="disputed", approved_amount=None,
-             evidence={"findings": [{"code": "RATE_MISMATCH", "severity": "warn", "message": "m"},
-                                    {"code": "WEIGHT_MISMATCH", "severity": "error", "message": "m"}]}),
+             issue_codes=["WEIGHT_MISMATCH", "RATE_MISMATCH"]),
         _row(tenant, 2, carrier_id="CAR-2"),
     ])
     response = await api.get("/freight-bills/export.csv", params={"carrier_id": "CAR-1"})

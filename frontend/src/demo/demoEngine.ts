@@ -166,7 +166,7 @@ export function auditInvoice(inv: DemoInvoice): DemoResult {
   return { invoice: inv, checks, outcome, headline, impact, usedAi };
 }
 
-export type DemoSummary = {
+type DemoSummary = {
   billed: number;
   approved: { count: number; value: number };
   heldBack: { count: number; value: number };

@@ -92,8 +92,8 @@ async def test_intake_catches_the_same_invoice_printed_with_another_carrier_name
         by_name = await find_duplicate_bill(db, tenant_id, "inv 77", None, "Konkan Roadways Pvt Ltd")
         by_id = await find_duplicate_bill(db, tenant_id, "INV-77", f"{scope}-CAR", None)
         other = await find_duplicate_bill(db, tenant_id, "INV-77", None, "Konkan Logistics")
-    assert by_name is not None and by_name.id == first
-    assert by_id is not None and by_id.id == first
+    assert by_name == first
+    assert by_id == first
     assert other is None
 
 
@@ -187,11 +187,11 @@ async def test_duplicate_lookup_can_use_the_normalized_number_index(tenant):
 
     from app.db.session import AsyncSessionLocal
     from app.models.db_models import FreightBill
-    from app.services.duplicates import normalized_bill_number_column
+    from app.services.duplicates import normalized_column
 
     tenant_id, _scope = tenant
     statement = select(FreightBill.id).where(
-        FreightBill.tenant_id == tenant_id, normalized_bill_number_column() == "INV77",
+        FreightBill.tenant_id == tenant_id, normalized_column(FreightBill.bill_number) == "INV77",
     ).compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
     async with AsyncSessionLocal() as db:
         # On a nearly empty table every index costs the same; a real workspace has thousands. Rolled back.
@@ -203,3 +203,29 @@ async def test_duplicate_lookup_can_use_the_normalized_number_index(tenant):
         plan = "\n".join((await db.execute(text(f"EXPLAIN {statement}"))).scalars())
         await db.rollback()
     assert "ix_freight_bills_tenant_bill_number_norm" in plan
+
+
+@pytest.mark.asyncio
+async def test_earlier_receipts_are_found_through_their_index(tenant):
+    from app.db.session import AsyncSessionLocal
+    from app.services.audit_context import _earlier_claims
+
+    tenant_id, scope = tenant
+    async with AsyncSessionLocal() as db:
+        await db.execute(text(
+            "INSERT INTO freight_bills (tenant_id, id, workflow_type, carrier_id, carrier_name, bill_number, status) "
+            "SELECT :tenant, 'PLAN-' || n, 'freight_audit', :carrier, 'C', 'INV/' || n, 'approved' FROM generate_series(1, 3000) n"
+        ), {"tenant": tenant_id, "carrier": f"{scope}-CAR"})
+        await db.execute(text(
+            "INSERT INTO freight_bill_lines (tenant_id, freight_bill_id, line_number, lr_number, shipment_reference, billed_weight_kg) "
+            "SELECT :tenant, 'PLAN-' || n, 1, 'LR-' || n, 'SHP-' || n, 10 FROM generate_series(1, 3000) n"
+        ), {"tenant": tenant_id})
+        await db.execute(text("ANALYZE freight_bills, freight_bill_lines"))
+        scans = text("SELECT pg_stat_get_xact_numscans('ix_freight_bill_lines_receipt'::regclass)")
+        before = (await db.execute(scans)).scalar()
+        claims = await _earlier_claims(db, tenant_id, "NEW", None, f"{scope}-CAR", {"SHP-7"}, {"LR8"})
+        used = (await db.execute(scans)).scalar() - before
+        other = await _earlier_claims(db, tenant_id, "NEW", None, "ANOTHER", {"SHP-7"}, {"LR8"})
+        await db.rollback()
+    assert [claim.bill_id for claim in claims] == ["PLAN-7", "PLAN-8"] and used
+    assert [claim.bill_id for claim in other] == ["PLAN-7"]  # a receipt number belongs to its carrier

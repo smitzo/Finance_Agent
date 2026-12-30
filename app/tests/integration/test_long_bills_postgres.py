@@ -129,6 +129,12 @@ async def test_wrong_lines_are_separated_and_the_rest_is_paid(ws):
     assert held["payable_amount"] == round(3 * 13200 * 1.18, 2)
     assert held["decision_reason"].startswith("2 of 6 lines are payable as billed")
     settled = held["evidence"]["settlement"]
+    problems = [f for f in held["evidence"]["findings"] if f["severity"] != "ok"]
+    listed = (await ws.call("GET", "/freight-bills", params={"q": held["bill_number"]}))["items"][0]
+    assert listed["issue_count"] == len(problems) and listed["payable_amount"] == settled["payable"]
+    assert sorted((i["code"], i.get("line") or 0) for i in listed["issues"]) == sorted((f["code"], f.get("line") or 0) for f in problems)
+    counted = {e["code"]: e["count"] for e in (await ws.call("GET", "/metrics"))["top_exceptions"]}
+    assert counted["BASE_CHARGE_MISMATCH"] == sum(f["code"] == "BASE_CHARGE_MISMATCH" for f in problems)
     assert round(sum(settled[k] for k in ("payable", "disputed", "held", "unverified")), 2) == held["total_amount"]
 
     rows = list(csv.DictReader(io.StringIO((await ws.client.get(

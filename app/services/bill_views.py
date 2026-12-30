@@ -2,34 +2,21 @@
 
 from __future__ import annotations
 
+from sqlalchemy.orm import defer
+
 from app.models.db_models import FreightBill, FreightBillLine
 from app.services.bill_lines import line_values
 
-ISSUE_SEVERITIES = ("error", "warn")
-_SEVERITY_ORDER = {"error": 0, "warn": 1}
+# Reading it afterwards is an error, not a hidden query per bill.
+WITHOUT_EVIDENCE = defer(FreightBill.evidence, raiseload=True)
 
 
 def _status(fb: FreightBill) -> str:
     return fb.status.value if fb.status else "unknown"
 
 
-def bill_issues(fb: FreightBill) -> list[dict]:
-    findings = (fb.evidence or {}).get("findings") or []
-    issues = [
-        {"code": f.get("code"), "severity": f.get("severity"), "message": f.get("message"),
-         **({"line": f["line"]} if f.get("line") else {})}
-        for f in findings
-        if isinstance(f, dict) and f.get("severity") in ISSUE_SEVERITIES
-    ]
-    return sorted(issues, key=lambda i: _SEVERITY_ORDER.get(i["severity"], 9))
-
-
-# A long bill can have hundreds; lists show the worst, the bill itself shows all.
-SUMMARY_ISSUES = 20
-
-
 def bill_summary(fb: FreightBill) -> dict:
-    issues = bill_issues(fb)
+    """Needs no evidence, so lists can leave it in the database (``WITHOUT_EVIDENCE``)."""
     return {
         "id": fb.id,
         "carrier_id": fb.carrier_id,
@@ -46,9 +33,9 @@ def bill_summary(fb: FreightBill) -> dict:
         "decision": fb.decision,
         "confidence_score": fb.confidence_score,
         "risk_score": fb.risk_score,
-        "payable_amount": ((fb.evidence or {}).get("settlement") or {}).get("payable"),
-        "issues": issues[:SUMMARY_ISSUES],
-        "issue_count": len(issues),
+        "payable_amount": fb.payable_amount,
+        "issues": fb.issues,
+        "issue_count": len(fb.issue_codes),
         "reviewed_by": fb.reviewed_by,
         "resolution": fb.resolution,
         "created_at": fb.created_at,

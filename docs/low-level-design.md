@@ -49,6 +49,9 @@ erDiagram
       float confidence_score
       string decision
       json evidence
+      numeric payable_amount
+      json issues
+      array issue_codes
       string thread_id
       string correlation_id
       string celery_task_id
@@ -79,6 +82,8 @@ erDiagram
 `USER_SESSIONS` stores the SHA-256 of each bearer token with its tenant, user, role snapshot, expiry and revocation time. `APP_USERS` holds tenant-bound accounts with `viewer`, `user`, `manager` or `admin` roles; `lower(email)` is unique across workspaces because people sign in by email alone. `AUTH_HANDOFFS` holds hashed, single-use OIDC login state (10 minutes) and SSO tickets (60 seconds). `COMPANIES.sso_required` turns off password sign-in for non-admins.
 
 Every business query is scoped by `tenant_id`, taken from the caller's identity. Carriers, contracts, shipments, BOLs and freight bills are keyed by `(tenant_id, id)`, and every reference between them includes the tenant, so workspaces can reuse identifiers from their own ERP and a row can never point at another workspace's record. Server-generated identifiers (companies, partner firms, users, sessions) remain globally unique random values.
+
+`evidence` holds everything an audit found and can reach hundreds of kilobytes for a bill with 500 lines. `payable_amount`, `issues` (the 20 worst) and `issue_codes` (one per issue) repeat the part that lists, exports and the dashboard show, so those never read it. The model sets them whenever `evidence` is assigned; no other code writes them.
 
 ## Agent state machine
 

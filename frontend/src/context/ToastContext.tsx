@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
-export type ToastTone = "success" | "info" | "error";
+type ToastTone = "success" | "info" | "error";
 
 type Toast = {
   id: string;

@@ -18,7 +18,7 @@ import { href, navigate } from "../lib/router";
 import { EXTRA_LABELS, EXTRA_SERVICES } from "../lib/extraCharges";
 import type { BolInput, Carrier, Contract, Shipment, ShipmentInput } from "../types";
 
-export const SHIPMENT_STATUSES = ["booked", "in_transit", "delivered", "partially_delivered", "cancelled"];
+const SHIPMENT_STATUSES = ["booked", "in_transit", "delivered", "partially_delivered", "cancelled"];
 
 export function weightTone(shipment: Pick<Shipment, "billed_weight_kg" | "delivered_weight_kg" | "total_weight_kg">) {
   const reference = shipment.delivered_weight_kg || shipment.total_weight_kg || 0;

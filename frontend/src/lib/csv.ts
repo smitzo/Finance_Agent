@@ -1,5 +1,5 @@
 /** Minimal RFC 4180 CSV parser (quoted fields, escaped quotes, CRLF). */
-export function parseCsv(text: string): string[][] {
+function parseCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
@@ -59,7 +59,7 @@ function neutralizeFormula(text: string): string {
   return /^\s*[=+\-@\t\r]/.test(text) ? `'${text}` : text;
 }
 
-export function escapeCell(value: unknown): string {
+function escapeCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   const text = typeof value === "string" ? neutralizeFormula(value) : String(value);
   return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;

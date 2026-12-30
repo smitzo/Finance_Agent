@@ -20,7 +20,7 @@ from datetime import datetime
 from sqlalchemy import and_, select
 
 from app.models.db_models import FreightBill, FreightBillLine
-from app.services.bill_views import bill_issues
+from app.services.bill_views import WITHOUT_EVIDENCE
 
 CHUNK_ROWS = 500
 _FORMULA_START = re.compile(r"^\s*[=+\-@\t\r]")
@@ -84,9 +84,9 @@ LAYOUTS = {
         ("status", _status),
         ("decision", lambda fb: fb.decision),
         ("confidence_score", lambda fb: fb.confidence_score),
-        ("top_issue", lambda fb: next((i["code"] for i in bill_issues(fb)), None)),
+        ("top_issue", lambda fb: next(iter(fb.issue_codes), None)),
         ("lorry_receipts", lambda fb: fb.line_count),
-        ("payable_amount", lambda fb: ((fb.evidence or {}).get("settlement") or {}).get("payable")),
+        ("payable_amount", lambda fb: fb.payable_amount),
     )),
     "lines": ExportLayout("lorry-receipts", (
         ("invoice_id", lambda fb, line: fb.id),
@@ -144,7 +144,7 @@ async def stream_bills_csv(session_factory, layout: ExportLayout, where: list, o
             query = select(FreightBill, FreightBillLine).join(FreightBillLine, and_(
                 FreightBillLine.tenant_id == FreightBill.tenant_id, FreightBillLine.freight_bill_id == FreightBill.id))
             order_by = (*order_by, FreightBillLine.line_number)
-        result = await db.stream(query.where(*where).order_by(*order_by).execution_options(yield_per=CHUNK_ROWS))
+        result = await db.stream(query.options(WITHOUT_EVIDENCE).where(*where).order_by(*order_by).execution_options(yield_per=CHUNK_ROWS))
         chunk: list[list[object]] = []
         async for row in result:
             chunk.append([_cell(read(*row)) for _, read in layout.columns])

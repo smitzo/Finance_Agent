@@ -26,9 +26,7 @@ def _run(coroutine: Coroutine[Any, Any, Any]) -> Any:
 
 
 @celery_app.task(bind=True, name="freightflow.process_bill", max_retries=MAX_RETRIES)
-def process_bill_task(self, bill_id: str, tenant_or_bill: str | dict, correlation_id: str) -> dict:
-    # Messages queued by older releases carried the whole bill dict.
-    tenant_id = tenant_or_bill.get("tenant_id", "default") if isinstance(tenant_or_bill, dict) else tenant_or_bill
+def process_bill_task(self, bill_id: str, tenant_id: str, correlation_id: str) -> dict:
     can_retry = self.request.retries < self.max_retries
     try:
         outcome = _run(process_agent_for_bill(bill_id, tenant_id, correlation_id, self.request.id, can_retry))
@@ -39,7 +37,7 @@ def process_bill_task(self, bill_id: str, tenant_or_bill: str | dict, correlatio
     return {"bill_id": bill_id, "status": outcome}
 
 
-@celery_app.task(bind=True, name="freightflow.resume_bill", max_retries=MAX_RETRIES)
+@celery_app.task(bind=True, name="freightflow.resume_bill")
 def resume_bill_task(
     self,
     bill_id: str,

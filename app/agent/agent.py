@@ -118,6 +118,14 @@ def _on_line(state: AgentState, part: dict, findings: list[dict]) -> list[dict]:
     return [{**f, "line": part["bill"]["line_number"]} for f in findings]
 
 
+def _by_line(findings: list[dict]) -> tuple[list[dict], dict[int, list[dict]]]:
+    """Findings about the whole bill, and each line's own, in one pass."""
+    own: dict[int | None, list[dict]] = {}
+    for finding in findings:
+        own.setdefault(finding.get("line"), []).append(finding)
+    return own.pop(None, []), own
+
+
 def _said(state: AgentState) -> list[dict]:
     """Findings as sentences for an explanation: for many lines, the worst ones, each naming its line."""
     findings = state.get("findings", [])
@@ -331,11 +339,11 @@ async def resolve_ambiguity(state: AgentState) -> dict:
     audit: list[dict] = []
     resolved: list[dict] = []
     model_choices = 0
+    whole_bill, own = _by_line(state.get("findings", []))
     for part in _parts(state):
         number = part["bill"].get("line_number")
-        known = [f for f in state.get("findings", []) if not many or f.get("line") in (None, number)]
         result = await _resolve_contract(
-            {**part, "bill_id": state["bill_id"], "findings": known},
+            {**part, "bill_id": state["bill_id"], "findings": [*whole_bill, *own.get(number, [])]},
             stop_codes=LINE_STOP_CODES if many else HARD_STOP_CODES_FOR_LLM,
             use_model=model_choices < MAX_MODEL_CHOICES_PER_BILL,
         )
@@ -591,11 +599,12 @@ def _settle(state: AgentState, findings: list[dict]) -> dict:
     """What to pay on each line and on the bill."""
     parts = _parts(state)
     contracts = [_pricing_contract(part) for part in parts]
+    whole_bill, own = _by_line(findings)
     lines = []
     for part, contract in zip(parts, contracts):
         number = part["bill"].get("line_number")
-        own = [f for f in findings if f.get("line") in (None, number)]
-        lines.append(settlement.settle_line(part["bill"], contract, own, part.get("shipment"), part.get("prior_extra_charges")))
+        lines.append(settlement.settle_line(part["bill"], contract, [*whole_bill, *own.get(number, [])],
+                                            part.get("shipment"), part.get("prior_extra_charges")))
     return settlement.settle_bill(state["bill"], lines, settlement.gst_terms(contracts, [p["bill"] for p in parts]))
 
 
@@ -652,10 +661,9 @@ async def finalize(state: AgentState) -> dict:
 
     findings_for_llm = _said(state)
 
-    deterministic_error_codes = HARD_STOP_CODES_FOR_LLM
     hard_errors = [
         f for f in state.get("findings", [])
-        if f.get("severity") == "error" and f.get("code") in deterministic_error_codes
+        if f.get("severity") == "error" and f.get("code") in HARD_STOP_CODES_FOR_LLM
     ]
     reviewer_decision = state.get("reviewer_decision")
     if reviewer_decision:

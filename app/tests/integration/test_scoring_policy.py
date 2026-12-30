@@ -18,7 +18,7 @@ from app.db.session import AsyncSessionLocal, engine
 from app.main import app
 from app.models.db_models import AuditLog, FreightBill, FreightBillStatus, ScoringPolicyVersion
 from app.services.freight_service import persist_result, reset_for_reaudit
-from app.services.scoring_policy import activate_policy, active_policy
+from app.services.scoring_policy import activate_policy
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not configured")]
 

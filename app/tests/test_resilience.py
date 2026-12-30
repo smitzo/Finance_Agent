@@ -10,29 +10,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.agent import llm_service
-from app.agent.rules import Finding, ValidationResult, compute_confidence
-
-
-def test_confidence_scoring_stays_bounded_for_large_batches() -> None:
-    """
-    Simulate many invoice evaluations quickly and assert score stability.
-    This guards against crashes/invalid values during bulk processing.
-    """
-    scores: list[float] = []
-    for i in range(1000):
-        vr = ValidationResult()
-        # Deterministic spread of severities to mimic diverse invoice quality.
-        if i % 7 == 0:
-            vr.add(Finding(code="E1", severity="error", message="Hard mismatch"))
-        if i % 3 == 0:
-            vr.add(Finding(code="W1", severity="warn", message="Missing context"))
-        vr.add(Finding(code="OK", severity="ok", message="Basic checks passed"))
-        scores.append(compute_confidence(vr))
-
-    assert len(scores) == 1000
-    assert all(0.0 <= score <= 1.0 for score in scores)
-    # Ensure we exercised variety, not a single flat outcome.
-    assert len(set(scores)) >= 3
 
 
 def test_llm_json_extraction_handles_fenced_responses() -> None:
