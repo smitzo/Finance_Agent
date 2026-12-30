@@ -55,11 +55,10 @@ Requests are rate limited per client (`429` with `Retry-After`; health checks ar
 | `GET` | `/metrics` | Counts plus billed, approved, held (of which disputed), recovered and rejected value, automation rate, backlog age, top exceptions, carrier and lane totals, monthly and 30-day series; `date_from`, `date_to` (bill date) and `carrier_id` filter every figure |
 | `GET/PUT` | `/scoring-policy` | Active scoring policy; preview and history endpoints are described in [Scoring policy](scoring-policy.md) |
 | `GET` | `/review-queue` | Oldest-first review cases (kept for API clients) |
-| `POST` | `/admin/rebuild-graph` | Rebuild the workspace projection |
 | `POST` | `/admin/demo/load` | Load and queue the 120-bill demo (in the shared demo: a full reset) |
 | `DELETE` | `/admin/demo` | Remove only demo-prefixed records (not in the shared demo) |
 | `DELETE` | `/admin/data?confirm=DELETE_ALL` | Remove all of the workspace's application data |
-| `GET` | `/health`, `/health/db`, `/health/graph` | Liveness and dependency probes |
+| `GET` | `/health`, `/health/db` | Liveness and dependency probes |
 
 ## Examples
 

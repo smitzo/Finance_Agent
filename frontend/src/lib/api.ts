@@ -270,7 +270,6 @@ export const api = {
   /** Fire-and-forget request that starts waking a sleeping backend before the visitor signs in. */
   wake: () => request<unknown>("/health", { auth: false, retry: false }).catch(() => undefined),
   healthDb: () => request<HealthStatus>("/health/db", { auth: false }),
-  healthGraph: () => request<HealthStatus>("/health/graph", { auth: false }),
 
   // Metrics
   metrics: (query: MetricsQuery = {}) =>
@@ -355,7 +354,6 @@ export const api = {
   deleteUser: (id: string) => request<void>(`/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // Workspace data tools
-  rebuildGraph: () => request<{ status: string; message: string }>("/admin/rebuild-graph", { method: "POST" }),
   loadDemo: () => request<{ status: string; message: string }>("/admin/demo/load", { method: "POST" }),
   deleteDemo: () => request<{ status: string; message: string }>("/admin/demo", { method: "DELETE" }),
   deleteAllData: () =>

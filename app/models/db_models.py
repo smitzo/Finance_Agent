@@ -1,9 +1,7 @@
 """
 SQLAlchemy ORM models.
 
-Relational layer stores tenant-scoped freight data, decisions, and audit trail.
-Neo4j is the production graph traversal store; the relational tables remain the
-source of truth for billing workflow state.
+Tenant-scoped freight data, decisions, and audit trail: the system of record.
 """
 
 from datetime import datetime

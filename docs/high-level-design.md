@@ -10,13 +10,11 @@ flowchart LR
 
     API -->|transactional reads and writes| PG[(PostgreSQL)]
     API -->|enqueue bill or review| REDIS[(Redis)]
-    API -->|full tenant graph rebuild| NEO[(Neo4j)]
 
     REDIS --> WORKER[Celery workers]
     WORKER -->|business results| PG
     WORKER -->|LangGraph checkpoints| PG
     WORKER -->|audit context in ingestion order| PG
-    WORKER -->|supplemental anomalies and incremental bill nodes| NEO
     WORKER -. bounded ambiguity .-> LLM[OpenAI]
 
     MIGRATE[One-shot migrate job] -->|Alembic schema| PG
@@ -32,8 +30,7 @@ flowchart LR
 | FastAPI | Accounts and sessions, role checks, tenant binding, validation, record management, query and metrics APIs, enqueueing | Long-running agent execution |
 | Celery | New agent runs and review resumes | Durable business truth |
 | Redis | Task delivery and short-lived results | Final workflow state |
-| PostgreSQL | Transactional records, the context every audit decides on, evidence, audit entries, workflow status, sessions, checkpoints | Relationship-optimized traversal |
-| Neo4j | Tenant-scoped relationship projection and supplemental anomaly queries | Authoritative bill status or audit context |
+| PostgreSQL | Transactional records, the context every audit decides on, evidence, audit entries, workflow status, sessions, checkpoints | Task delivery |
 | LangGraph | Ordered agent state machine and interrupts | Schema migrations or queue delivery |
 | OpenAI | Genuinely fuzzy carrier matching, bounded contract choice, explanation wording | Arithmetic, date boundaries, duplicates, policy thresholds, human decisions |
 | Alembic | Application-schema history | LangGraph-owned checkpoint schema |
@@ -46,7 +43,6 @@ Docker Compose provides a complete local topology. In production, the same bound
 - independently autoscaled Celery worker pools;
 - managed PostgreSQL with backups and high availability;
 - managed Redis with authentication and eviction policy review;
-- persistent Neo4j cluster or managed graph service;
 - a release job for Alembic and checkpoint initialization;
 - centralized logs, metrics, traces, alerts, and secret management.
 
@@ -77,4 +73,3 @@ The application authenticates workspace users with tenant-bound bearer sessions,
 - Celery uses late acknowledgement, worker-loss rejection, and prefetch `1`. Workers claim bills atomically, so redelivery is harmless; transient errors return the bill to `pending` and retry with backoff, and other errors mark it `failed`.
 - Audit outcomes depend only on ingestion order, never on which worker finishes first.
 - Agent checkpoints allow review state to outlive an API or worker process.
-- Neo4j is rebuilt by API/admin flows and updated incrementally by workers to avoid destructive rebuild races.

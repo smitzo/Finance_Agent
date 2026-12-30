@@ -139,15 +139,13 @@ function useNewInvoiceShortcut(enabled: boolean) {
   }, [enabled]);
 }
 
-type Health = "ok" | "degraded" | "down" | "unknown";
+type Health = "ok" | "down" | "unknown";
 
 function useSystemHealth(): Health {
   const [health, setHealth] = useState<Health>("unknown");
   const check = async () => {
-    const [db, graph] = await Promise.allSettled([api.healthDb(), api.healthGraph()]);
-    const dbOk = db.status === "fulfilled" && db.value.status === "ok";
-    const graphOk = graph.status === "fulfilled" && graph.value.status === "ok";
-    setHealth(dbOk && graphOk ? "ok" : dbOk ? "degraded" : "down");
+    const db = await api.healthDb().catch(() => null);
+    setHealth(db?.status === "ok" ? "ok" : "down");
   };
   useEffect(() => {
     void check();
@@ -158,7 +156,6 @@ function useSystemHealth(): Health {
 
 const healthCopy: Record<Health, { label: string; dot: string; text: string }> = {
   ok: { label: "Audits running", dot: "bg-emerald-400", text: "Every check runs as invoices arrive." },
-  degraded: { label: "Audits running", dot: "bg-amber-400", text: "Every invoice check runs; cross-shipment pattern checks are paused." },
   down: { label: "Can't reach the server", dot: "bg-rose-400", text: "Changes may not save. Retrying every minute." },
   unknown: { label: "Connecting", dot: "bg-slate-400", text: "Checking the audit service…" },
 };

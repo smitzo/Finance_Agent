@@ -2,9 +2,8 @@
 Audit context from PostgreSQL, the system of record.
 
 Every fact that decides money (carrier, contracts, shipment, BOLs, prior bills
-on the shipment, duplicates) is read here rather than from the Neo4j
-projection, so reference-data edits apply immediately and outcomes do not
-depend on which worker finishes first. Facts for all lines of a bill are read
+on the shipment, duplicates) is read here, so reference-data edits apply
+immediately and outcomes do not depend on which worker finishes first. Facts for all lines of a bill are read
 together, so a long bill needs no more queries than a short one.
 
 "Earlier" means ingested earlier: ordered by (created_at, id). A later bill is

@@ -53,7 +53,7 @@ This guide identifies methods that define product behavior. Small serializers an
 
 | Node | Inputs used | Outputs produced |
 |---|---|---|
-| `load_context` | Bill, tenant, PostgreSQL context, graph facade | Carrier, contracts, shipment, BOLs, earlier bills and their weight, duplicates, supplemental graph anomalies |
+| `load_context` | Bill, tenant, PostgreSQL context | Carrier, contracts, shipment, BOLs, earlier bills and their weight, duplicates |
 | `validate` | Bill and loaded evidence | Contract-independent deterministic findings, each line's on its own |
 | `resolve_ambiguity` | Candidate contracts and blocker findings | Chosen contract, ambiguity note, contract-dependent findings |
 | `decide` | De-duplicated findings and thresholds | Confidence, `auto_approve`, `flag`, `dispute`, or `reject`, and the amounts from `settlement.py` |
@@ -85,12 +85,6 @@ This guide identifies methods that define product behavior. Small serializers an
 These functions return structured `Finding` values and do not call external services. Money is compared in rupees: a difference within the configured absolute tolerance (₹1 by default, accepting either the exact or the rupee-rounded expected amount) matches; any larger overcharge is an error and any undercharge a warning. Weight allows 2% (at least 1 kg, at most 10 kg), or 0.5% on loads over 2,000 kg, against delivered BOL weight minus weight billed on earlier bills. Full-truckload contracts are priced per truck (`rate_per_unit × ceil(weight / capacity)`).
 
 `app/agent/settlement.py` turns the same rules into amounts: `settle_line` places each charge as payable, disputed, held or unverified, and `settle_bill` adds GST and any part of the total nothing explains. A new rule that stops payment needs its place there.
-
-## Graph methods
-
-`GraphService` is the backend-neutral facade. The audit reads its decision-relevant context from PostgreSQL; from the graph it uses only `detect_anomalies_for_bill` for supplemental findings, and a projection outage never blocks an audit.
-
-`MemoryGraphBackend` supports fast unit tests and restricted local runs. `Neo4jGraphBackend` owns constraints, Cypher projection, relationship traversal, and graph-native anomaly queries.
 
 ## LLM methods
 

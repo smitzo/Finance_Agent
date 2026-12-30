@@ -638,7 +638,7 @@ async def test_demo_reset_replaces_everything_and_seeds_a_team(api, monkeypatch)
     from app.worker import tasks
 
     monkeypatch.setattr(tasks, "enqueue_bill", lambda *args: "task")
-    for path in ("/admin/demo", "/admin/rebuild-graph"):
+    for path in ("/admin/demo",):
         method = api.delete if path == "/admin/demo" else api.post
         assert (await method(path, headers=DEMO_BASIC)).status_code == 403
 
@@ -661,20 +661,11 @@ async def test_demo_reset_replaces_everything_and_seeds_a_team(api, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_bulk_delete_refreshes_once_even_if_projection_is_unavailable(api, monkeypatch):
-    from unittest.mock import AsyncMock
-
-    from app.services.graph_service import get_graph_service
-
+async def test_bulk_delete_reports_every_bill(api):
     admin = _auth((await _signup(api))["token"])
     bills = _bills(api, 2)
     assert (await api.post("/freight-bills", headers=admin, json=bills)).json()["accepted"] == 2
-    build = AsyncMock(side_effect=RuntimeError("projection unavailable"))
-    monkeypatch.setattr(get_graph_service(), "build", build)
     payload = {"ids": [bill["id"] for bill in bills], "action": "delete"}
     assert (await api.post("/freight-bills/bulk", headers=admin, json=payload)).json()["succeeded"] == 2
-    build.assert_awaited_once()
-    assert build.await_args.args[1] == api.workspace
     assert (await api.get("/freight-bills", headers=admin)).json()["total"] == 0
     assert (await api.post("/freight-bills/bulk", headers=admin, json=payload)).json()["failed"] == 2
-    build.assert_awaited_once()

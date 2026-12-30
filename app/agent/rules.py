@@ -719,6 +719,38 @@ def _check_weight(
     )
 
 
+def check_against_records(bill: dict, bols: list[dict], contracts: list[dict], by_size: bool = False) -> list[Finding]:
+    """Gross differences to our records, whichever contract is chosen later.
+
+    They need a named shipment. The rate is compared with the highest agreed on
+    the lane, so a premium contract or a light load at its own slab's rate is
+    no outlier. ``by_size``: a contract may charge volume, so weight alone says little.
+    """
+    if not bill.get("shipment_reference"):
+        return []
+    findings = []
+    weight = as_number(bill.get("billed_weight_kg")) or 0.0
+    delivered = sum(as_number(b.get("actual_weight_kg")) or 0.0 for b in bols)
+    if delivered and weight > delivered * 1.05 and not by_size:
+        findings.append(Finding(
+            code="WEIGHT_OVER_BOL",
+            severity="error",
+            message=f"Billed {weight:g}kg is more than 5% above the {delivered:g}kg delivered",
+            detail={"billed_weight_kg": weight, "bol_weight_kg": delivered},
+        ))
+    rates = [as_number(row.get("rate_per_kg")) for contract in contracts for row in contract.get("rate_card") or []]
+    agreed = max((rate for rate in rates if rate is not None), default=None)
+    rate = as_number(bill.get("rate_per_kg")) or 0.0
+    if bill.get("carrier_id") and agreed is not None and rate > agreed * 1.20:
+        findings.append(Finding(
+            code="RATE_OUTLIER",
+            severity="error",
+            message=f"Billed ₹{rate:g}/kg is more than 20% above ₹{agreed:g}/kg, the highest agreed rate on this lane",
+            detail={"billed_rate": rate, "contracted_rate": agreed},
+        ))
+    return findings
+
+
 def check_uom_mismatch(bill: dict, rate_row: dict) -> Finding:
     """Detect unit-of-measure differences (per-kg bill vs FTL contract)."""
     billing_unit = str(bill.get("billing_unit") or "kg")

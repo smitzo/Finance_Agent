@@ -58,7 +58,6 @@ async def test_validate_does_not_treat_unresolved_carrier_id_as_known():
         "carrier": None,
         "carrier_id": "CAR-NOT-IN-MASTER",
         "existing_bill_ids": [],
-        "graph_anomalies": [],
         "bols": [{"actual_weight_kg": 10}],
         "prior_billed_weight": 0,
     })

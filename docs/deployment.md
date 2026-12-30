@@ -14,7 +14,6 @@ The hosted setup keeps the static frontend on Vercel, runs the API and one Celer
 - **Sleep:** the Render service sleeps after 15 idle minutes, and the next request waits while it starts: about 75 seconds in a local 0.1 CPU simulation. Vercel waits up to 120 seconds for the proxied response. An external pinger on `/health` keeps the service awake.
 - **Slow audits:** the worker starts after the API, so bills sent right after a wake wait a little longer. With 0.1 CPU, the demo portfolio takes a few minutes to audit.
 - **Queue in memory:** a Key Value restart loses queued messages, and the API recovers them from PostgreSQL (below).
-- **Graph:** the graph backend is the in-memory projection. Set `GRAPH_BACKEND=neo4j` and `NEO4J_*` to use Neo4j AuraDB.
 
 For an always-on deployment, move to paid instances and run the worker as a separate background worker with the Compose `worker` command.
 

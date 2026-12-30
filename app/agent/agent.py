@@ -6,7 +6,7 @@ A LangGraph stateful agent with the following node flow:
   START
     │
     ▼
-  [load_context]          ← load PostgreSQL evidence and supplemental graph findings
+  [load_context]          ← load the evidence from PostgreSQL
     │
     ▼
   [validate]              ← run all deterministic rules from rules.py
@@ -45,7 +45,6 @@ from app.config import get_settings
 from app.db.session import AsyncSessionLocal
 from app.services import audit_context
 from app.services.audit_context import LineContext
-from app.services.graph_service import get_graph_service
 from app.agent import rules, settlement
 from app.agent.rules import Finding
 from app.agent import llm_service
@@ -80,7 +79,6 @@ class AgentState(TypedDict):
     lr_billed_on: list[str]
     prior_extra_charges: dict[str, float]
     existing_bill_ids: list[str]
-    graph_anomalies: list[dict]
     lines: list[dict]                   # one entry like the fields above per line, when there are many
 
     # validation
@@ -177,8 +175,7 @@ async def load_context(state: AgentState) -> dict:
     """
     Load everything validation needs from PostgreSQL (the system of record):
     carrier, contracts covering the lane, shipment, BOLs, earlier bills on the
-    shipment and earlier bills with the same number. Neo4j contributes
-    supplemental anomaly findings only, and its absence never blocks an audit.
+    shipment and earlier bills with the same number.
     """
     bill = state["bill"]
     bill_id = state["bill_id"]
@@ -201,18 +198,6 @@ async def load_context(state: AgentState) -> dict:
 
         ctx = await audit_context.load_audit_context(db, tenant_id, bill_id, bill, carrier_id)
 
-    graph_anomalies: list[dict] = []
-    try:
-        # Duplicates are decided from PostgreSQL in ingestion order; the projection's
-        # order-blind duplicate signal would also flag the original bill.
-        graph_anomalies = await get_graph_service().detect_anomalies_for_bill(tenant_id, bill_id, include_duplicates=False)
-        if any(_volumetric_possible(line.shipment, line.contracts) for line in ctx.lines):
-            # The projection knows actual weights only; check_weight_vs_bol also knows the size.
-            graph_anomalies = [a for a in graph_anomalies if a.get("code") != "GRAPH_WEIGHT_OVER_BOL"]
-    except Exception as exc:  # projection outage must not stop the audit
-        logger.warning("[%s] Graph anomalies unavailable: %s", bill_id, exc)
-        audit.append({"event": "graph_anomalies_unavailable", "error": str(exc)[:200], "ts": _now()})
-
     lines = [_line_state(line) for line in ctx.lines]
     contracts = {contract["id"] for line in ctx.lines for contract in line.contracts}
     loaded = {
@@ -220,7 +205,6 @@ async def load_context(state: AgentState) -> dict:
         "carrier_id": carrier_id,
         "contracts_found": len(contracts),
         "duplicates_found": ctx.duplicate_bill_ids,
-        "graph_anomalies": len(graph_anomalies),
         "ts": _now(),
     }
     if len(lines) == 1:
@@ -241,7 +225,6 @@ async def load_context(state: AgentState) -> dict:
         "tenant_id": tenant_id,
         "carrier_id": carrier_id,
         "existing_bill_ids": ctx.duplicate_bill_ids,
-        "graph_anomalies": graph_anomalies,
         "findings": [],
         "audit": audit,
     }
@@ -286,7 +269,7 @@ async def validate(state: AgentState) -> dict:
 
     # 2. Carrier known in system
     # Presence of a submitted carrier_id is not proof that the carrier exists.
-    # Only the graph-resolved carrier object establishes known reference data.
+    # Only the carrier loaded from our records establishes known reference data.
     resolved_carrier = state.get("carrier") or {}
     findings.append(_finding_to_dict(
         rules.check_carrier_known(resolved_carrier.get("id"), bill.get("carrier_name", ""))
@@ -299,16 +282,14 @@ async def validate(state: AgentState) -> dict:
     # GST against valid slabs; re-checked against the contract rate once chosen
     findings.append(_finding_to_dict(rules.check_gst(bill, None)))
 
-    # 5. Graph-native anomaly findings from traversal/Cypher layer
-    findings.extend(state.get("graph_anomalies", []))
-
     for part in _parts(state):
         findings.extend(_on_line(state, part, _line_findings(part, resolved_carrier)))
-        if state.get("lines") and not part["bill"].get("shipment_reference"):
-            # The graph says this of a bill with one line, so a long bill is no easier to approve.
-            findings.extend(_on_line(state, part, [_finding_to_dict(Finding(
-                code="MISSING_SHIPMENT_REFERENCE", severity="warn", message="No shipment is named, so delivery cannot be checked",
-            ))]))
+    if not state.get("lines"):
+        # A longer bill's totals match no single shipment or contract; its lines are each audited.
+        findings.extend(_finding_to_dict(f) for f in rules.check_against_records(
+            bill, state.get("bols") or [], state.get("all_candidate_contracts") or [],
+            by_size=_volumetric_possible(state.get("shipment"), state.get("all_candidate_contracts")),
+        ))
 
     audit = [{"event": "validation_complete", "finding_count": len(findings), "ts": _now()}]
     err_count = len([f for f in findings if f.get("severity") == "error"])
@@ -335,6 +316,9 @@ def _line_findings(part: dict, carrier: dict) -> list[dict]:
                 and any(c.get("volumetric_divisor") for c in part.get("all_candidate_contracts") or [])):
             weight.message += ". The contract allows volumetric weight: record the shipment's volume if it applies"
         findings.append(weight)
+    if not part["bill"].get("shipment_reference"):
+        findings.append(Finding(code="MISSING_SHIPMENT_REFERENCE", severity="warn",
+                                message="No shipment is named, so delivery cannot be checked"))
     return [_finding_to_dict(f) for f in findings]
 
 

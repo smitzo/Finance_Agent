@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from app.agent import agent as agent_module
 from app.agent import llm_service
 from app.agent.rules import (
+    check_against_records,
     check_extra_charges,
     check_gst,
     check_min_weight,
@@ -20,7 +21,6 @@ from app.agent.rules import (
 )
 from app.agent.scoring import ScoringPolicy, assess_risk
 from app.api.records_routes import ContractIn
-from app.services.graph_service import _highest_rate_rows
 
 LIGHT = {"lane": "DEL-BOM", "rate_per_kg": 20.0, "min_weight_kg": 0, "max_weight_kg": 99.99}
 HEAVY = {"lane": "DEL-BOM", "rate_per_kg": 12.0, "min_weight_kg": 100, "max_weight_kg": 999.99}
@@ -62,9 +62,17 @@ def test_part_deliveries_use_the_whole_shipment_weight():
     assert check_min_weight(bill, HEAVY, 175.48).severity == "ok"
 
 
-def test_graph_outlier_check_compares_with_the_highest_slab_rate():
-    other = {"lane": "DEL-JAI", "unit": "FTL", "rate_per_unit": 9000}
-    assert _highest_rate_rows([*SLABS, other]) == {"DEL-BOM": LIGHT, "DEL-JAI": other}
+@pytest.mark.parametrize("fields,by_size,expected", [
+    ({"billed_weight_kg": 105, "rate_per_kg": 12}, False, []),
+    ({"billed_weight_kg": 105.1, "rate_per_kg": 12.1}, False, ["WEIGHT_OVER_BOL", "RATE_OUTLIER"]),
+    ({"billed_weight_kg": 140, "rate_per_kg": 12}, True, []),  # may be payable by volume
+    ({"billed_weight_kg": 105, "rate_per_kg": 13, "carrier_id": None}, False, []),
+    ({"billed_weight_kg": 140, "rate_per_kg": 13, "shipment_reference": None}, False, []),
+])
+def test_gross_differences_to_our_records(fields, by_size, expected):
+    contracts = [{"rate_card": [{"rate_per_kg": 8}, {"rate_per_kg": 10}]}, {"rate_card": [{"unit": "FTL", "rate_per_unit": 9000}]}]
+    bill = {"shipment_reference": "S", "carrier_id": "C", **fields}
+    assert [f.code for f in check_against_records(bill, [{"actual_weight_kg": 100}], contracts, by_size)] == expected
 
 
 def _contract(rows, **fields):

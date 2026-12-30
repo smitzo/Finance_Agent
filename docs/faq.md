@@ -28,13 +28,9 @@ A duplicate is structurally invalid for payment and is mapped to `reject`. Rate,
 
 ## Architecture
 
-### Why are both PostgreSQL and Neo4j used?
+### Why is there no graph database?
 
-PostgreSQL provides transactional truth, constraints, reporting, and migrations. Neo4j provides relationship traversal across carriers, contracts, lanes, shipments, BOLs, and bills. Neo4j is derived and can be rebuilt.
-
-### Could PostgreSQL replace Neo4j?
-
-Yes. Indexed joins and recursive CTEs may be sufficient at modest graph depth. Neo4j is justified when multi-hop relationship exploration, anomaly queries, and connected evidence become central enough to offset the extra operational complexity.
+PostgreSQL already holds the carriers, contracts, shipments, BOLs and earlier bills an audit needs, and indexed queries read them in a few milliseconds. A Neo4j projection existed and is switched off; see [architecture decisions](architecture-decisions.md#postgresql-without-a-graph-database).
 
 ### Why Redis and Celery?
 
@@ -60,7 +56,7 @@ The domain is still cohesive, and one repository keeps contracts and changes eas
 
 ### How is tenant isolation implemented?
 
-The tenant comes from the caller's identity: a session is bound to the workspace it was issued for, and every route queries `current_tenant`. It is propagated through service queries, agent state, Celery payloads and graph node keys. Row-level security would add defense in depth for a shared database.
+The tenant comes from the caller's identity: a session is bound to the workspace it was issued for, and every route queries `current_tenant`. It is propagated through service queries, agent state, and Celery payloads. Row-level security would add defense in depth for a shared database.
 
 ### Is the tenant header sufficient authorization?
 
@@ -73,10 +69,6 @@ They vary in shape and are usually read as a whole. JSON avoids premature schema
 ### How are retries de-duplicated?
 
 Clients can supply an idempotency key unique within tenant and workflow. Duplicate invoice number checks are separate because the same request and the same business invoice are different identities.
-
-### What happens if PostgreSQL and Neo4j disagree?
-
-PostgreSQL wins. Neo4j is a projection and should be rebuilt or reconciled.
 
 ## Agent and model behavior
 
@@ -116,7 +108,7 @@ The API accepts or creates `X-Correlation-ID`, returns it to the client, persist
 
 ### How should worker throughput be increased?
 
-Measure database, checkpoint-pool, model, and graph latency first. Then increase worker replicas/concurrency, use separate deterministic/AI queues, and protect interactive fairness.
+Measure database, checkpoint-pool, and model latency first. Then increase worker replicas/concurrency, use separate deterministic/AI queues, and protect interactive fairness.
 
 ### Why is worker prefetch set to one?
 
@@ -134,8 +126,8 @@ It exercises 60 clean deterministic bills, 20 known-carrier contract ambiguities
 
 ### Why does demo loading use real workers?
 
-The demo should exercise the same persistence, graph, queue, checkpoint, and decision path as normal intake. Otherwise it could hide integration defects.
+The demo should exercise the same persistence, queue, checkpoint, and decision path as normal intake. Otherwise it could hide integration defects.
 
 ### Which tests matter most after an architecture change?
 
-Run unit rules, tenancy/graph tests, auth tests, demo-shape tests, worker/checkpoint tests, real PostgreSQL integration tests, Alembic drift checks, frontend production build, and Compose configuration validation.
+Run unit rules, tenancy tests, auth tests, demo-shape tests, worker/checkpoint tests, real PostgreSQL integration tests, Alembic drift checks, frontend production build, and Compose configuration validation.

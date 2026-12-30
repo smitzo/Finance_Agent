@@ -24,8 +24,6 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `OIDC_PROVIDER_NAME` / `OIDC_SCOPES` | `SSO` / `openid email profile` | Button label and requested scopes |
 | `FRONTEND_URL` | `http://127.0.0.1:3000` | App origin the SSO callback returns to |
 | `DEMO_TENANT_ID/USERNAME/PASSWORD` | `demo/demo/demo` | Demo login: workspace admin of the demo workspace only, without workspace-wide settings changes |
-| `GRAPH_BACKEND` | `neo4j` | `neo4j` or test/local `memory` |
-| `NEO4J_URI/USER/PASSWORD/DATABASE` | environment-specific | Graph connection |
 | `OPENAI_API_KEY` | empty | Optional; without it every model path uses its deterministic fallback |
 | `LLM_OPENAI_MODEL` | `gpt-5.4-mini` | OpenAI model name |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRIES` | `20` / `2` | Per-call bound before falling back |
@@ -36,7 +34,7 @@ Copy `.env.example` to `.env`. Compose overrides internal service addresses, so 
 | `DISPUTE_THRESHOLD` | `0.40` | Low-confidence dispute boundary |
 | `VITE_SHOW_DEV_ACCOUNTS` | `true` in Compose, otherwise `false` | Frontend build flag showing the demo-login hint |
 
-`.env.example` also lists the logging, circuit-breaker and graph-pool settings.
+`.env.example` also lists the logging and circuit-breaker settings.
 
 ## Single sign-on
 

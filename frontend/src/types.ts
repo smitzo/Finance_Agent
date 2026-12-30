@@ -191,7 +191,6 @@ export type BillEvidence = {
   bols_count?: number;
   prior_billed_weight?: number;
   prior_bill_ids?: string[];
-  graph_anomalies?: Issue[];
   agent_error?: string | null;
   payload_extra_fields?: Record<string, unknown>;
   [key: string]: unknown;

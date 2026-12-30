@@ -11,7 +11,7 @@ pydantic-settings==2.6.1
 langgraph==0.2.56
 langgraph-checkpoint-postgres==2.0.21
 openai==1.109.1
-neo4j==5.27.0
+# neo4j==5.27.0  # switched off; see app/services/neo4j_graph.py
 python-dotenv==1.0.1
 httpx==0.28.1
 celery[redis]==5.4.0

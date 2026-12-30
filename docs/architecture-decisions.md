@@ -2,7 +2,7 @@
 
 ## Current strategy at a glance
 
-The current implementation is a modular monolith at the code level with separately deployable runtime processes. PostgreSQL owns truth, Neo4j owns traversal, Redis/Celery owns asynchronous delivery, LangGraph owns workflow sequencing/checkpoints, deterministic Python owns exact validation, and an LLM assists only with ambiguity.
+The current implementation is a modular monolith at the code level with separately deployable runtime processes. PostgreSQL owns truth, Redis/Celery owns asynchronous delivery, LangGraph owns workflow sequencing/checkpoints, deterministic Python owns exact validation, and an LLM assists only with ambiguity.
 
 This is a deliberate middle ground: production-shaped process boundaries without the operational cost of many independently versioned business microservices.
 
@@ -13,7 +13,7 @@ This is a deliberate middle ground: production-shaped process boundaries without
 | Exact validation | Python rules | Repeatable, testable, explainable |
 | Ambiguity | Bounded LLM with fallback | Useful on messy language without delegating accounting |
 | Business source of truth | PostgreSQL | Transactions, constraints, migrations, reporting |
-| Relationship lookup | Neo4j projection | Natural multi-hop evidence traversal |
+| Relationship lookup | Indexed PostgreSQL queries | Always current, no second store to refresh |
 | Background execution | Celery + Redis | Work survives API request/process lifetime |
 | Workflow state | LangGraph + PostgreSQL saver | Durable interrupt/resume semantics |
 | Schema evolution | Alembic | Reviewable, ordered deployment changes |
@@ -35,17 +35,17 @@ Alternatives:
 - **Rules-only audit:** maximally deterministic, but brittle for name variants, unstructured notes, and overlapping choices. A valid option for deployments that forbid external models; the current fallback path already supports degraded operation.
 - **Classical similarity model:** embeddings or edit-distance matching can replace carrier-name LLM calls at lower cost. This is attractive once labelled aliases exist.
 
-## PostgreSQL plus Neo4j
+## PostgreSQL without a graph database
 
-Chosen approach: retain normalized transactional state in PostgreSQL and project relationship data to Neo4j.
+Chosen approach: every audit reads carriers, contracts, shipments, BOLs and earlier bills from PostgreSQL. No finding needs more than two joins.
 
-Alternatives:
+An earlier version also copied these records to Neo4j, or to an in-process copy where Neo4j was not available, and took three supplementary checks from it. That cost more than it gave:
 
-- **PostgreSQL only:** recursive CTEs and indexed join tables reduce infrastructure. This may be the better choice until traversals become deep or highly connected. It also avoids dual-write/projection freshness concerns.
-- **Neo4j only:** simplifies the number of stores but weakens conventional transaction/reporting/migration workflows for this product.
-- **Event-sourced projection:** publish committed changes and build Neo4j asynchronously. This is the strongest long-term consistency model but adds a broker, consumers, replay, and lag monitoring.
+- the in-process copy went stale in each worker, so a bill at a newly agreed rate was held;
+- every edit of a record rebuilt a workspace's whole graph, slower with each bill added;
+- the checks repeated facts the audit had already read from PostgreSQL.
 
-Current limitation: graph refresh is imperative and not backed by a durable projection event stream. PostgreSQL remains authoritative whenever stores disagree.
+The checks remain as `rules.check_against_records`. The Neo4j backend is kept, commented out, in `app/services/neo4j_graph.py`. It is worth restoring for a feature that follows many links, such as transporters connected through shared bank accounts, GSTINs or vehicles, and should then be fed by committed change events rather than rebuilt on request.
 
 ## Celery rather than request background tasks
 
@@ -74,13 +74,13 @@ The next mature step is to preserve rule findings while calibrating the routing 
 
 ## Tenant strategy
 
-Tenant scope is carried through request dependencies, database queries, graph nodes, agent state, and worker payloads. This is necessary but not sufficient for a regulated production deployment.
+Tenant scope is carried through request dependencies, database queries, agent state, and worker payloads. This is necessary but not sufficient for a regulated production deployment.
 
 Alternatives for stronger isolation:
 
 - PostgreSQL row-level security with tenant session variables;
 - separate schemas per tenant;
-- separate databases and graph databases for high-value tenants.
+- separate databases for high-value tenants.
 
 Row-level security is the best next defense-in-depth step for a shared-database deployment.
 
@@ -109,18 +109,16 @@ The trade-off is weaker database constraints and harder analytics. Frequently qu
 ## Decisions that should not be changed casually
 
 - Do not move financial math into prompts.
-- Do not make Neo4j the silent source of truth.
 - Do not resume a review with a newly generated thread ID.
-- Do not let workers perform destructive shared-graph rebuilds.
 - Do not create application tables at runtime outside Alembic.
 - Do not authorize by a tenant header alone.
 - Do not log full model prompts or credentials by default.
 
 ## Audit context comes from PostgreSQL, in ingestion order
 
-Facts that decide money (carrier, contracts, shipment, BOLs, earlier bills, duplicates) are read from PostgreSQL, the system of record, not from the Neo4j projection. "Earlier" means ingested earlier (`created_at`, then `id`). Before this, prior billed weight and duplicates came from the projection and depended on which worker finished first: the same batch could approve a re-bill in one run and hold it in the next.
+Facts that decide money (carrier, contracts, shipment, BOLs, earlier bills, duplicates) are read from PostgreSQL, the system of record. "Earlier" means ingested earlier (`created_at`, then `id`). Before this, prior billed weight and duplicates came from a graph copy and depended on which worker finished first: the same batch could approve a re-bill in one run and hold it in the next.
 
-Ingestion order makes outcomes reproducible without an advisory lock: the first claim on delivered weight wins, the later one is held. When two bills genuinely compete, a person rejects or withdraws one and re-audits the other. Neo4j still contributes supplemental anomaly findings; its outage is recorded and never blocks an audit.
+Ingestion order makes outcomes reproducible without an advisory lock: the first claim on delivered weight wins, the later one is held. When two bills genuinely compete, a person rejects or withdraws one and re-audits the other.
 
 ## Every overcharge is held
 

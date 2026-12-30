@@ -10,8 +10,8 @@ It is not shown inside workspaces. Signed-in users work with their own data; the
 |---|---|
 | Seven fixed sample invoices in TypeScript | Invoices submitted by form or batch import, persisted by FastAPI |
 | Deterministic TypeScript in the browser | Durable Celery and LangGraph workflow |
-| Contracts and proof of delivery from local fixtures | Tenant-scoped evidence from PostgreSQL and the evidence graph |
-| Overlapping contracts told apart by the shipment's booked service | The model may choose only among graph-supplied contracts, with a deterministic fallback |
+| Contracts and proof of delivery from local fixtures | Tenant-scoped evidence from PostgreSQL |
+| Overlapping contracts told apart by the shipment's booked service | The model may choose only among eligible contracts, with a deterministic fallback |
 | Nothing is stored; refreshing discards the run | Decisions, evidence, audit events and checkpoints are stored |
 
 The demo states that it uses sample data processed in the browser, so it cannot be mistaken for live processing.

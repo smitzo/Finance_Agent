@@ -23,7 +23,6 @@ from app.db.session import AsyncSessionLocal
 from app.models.db_models import AuditLog, FreightBill, FreightBillLine, FreightBillStatus
 from app.services.bill_lines import line_values, load_lines
 from app.services.freight_service import INGEST_ALLOWED_FIELDS, get_bill, persist_result
-from app.services.graph_service import bill_properties, get_graph_service
 from app.services.scoring_policy import active_policy
 
 logger = logging.getLogger(__name__)
@@ -60,7 +59,6 @@ def _initial_state(bill_id: str, tenant_id: str, bill: dict) -> dict:
         "lines": [],
         "settlement": None,
         "existing_bill_ids": [],
-        "graph_anomalies": [],
         "findings": [],
         "ambiguity_note": None,
         "contract_ambiguous": False,
@@ -180,14 +178,6 @@ async def process_agent_for_bill(
             policy_snapshot = fb.evidence["scoring_policy"]
             fb.correlation_id = correlation_id
             await db.commit()
-
-        try:  # the projection is supplemental; never block an audit on it
-            graph_service = get_graph_service()
-            async with AsyncSessionLocal() as db:
-                await graph_service.ensure_built(db, tenant_id)
-            await graph_service.add_freight_bill(tenant_id, bill_id, bill_properties({**bill, "id": bill_id}))
-        except Exception as exc:
-            logger.warning("Graph projection update failed: %s", exc)
 
         agent = await get_agent()
         initial = {**_initial_state(bill_id, tenant_id, bill), "scoring_policy": policy_snapshot}

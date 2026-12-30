@@ -306,7 +306,6 @@ function EvidenceTab({ bill }: { bill: Bill }) {
   const evidence = bill.evidence ?? {};
   const contract = evidence.chosen_contract;
   const shipment = evidence.shipment as Record<string, unknown> | null | undefined;
-  const anomalies = (evidence.graph_anomalies ?? []) as Issue[];
   const priorIds = (evidence.prior_bill_ids ?? []) as string[];
   return (
     <div className="grid gap-6">
@@ -373,10 +372,6 @@ function EvidenceTab({ bill }: { bill: Bill }) {
           <p className="mt-2 text-sm text-slate-500 dark:text-zinc-400">No shipment evidence is linked, so weight cannot be verified against a BOL.</p>
         )}
       </section>
-      <section>
-        <h3 className="mb-2 text-sm font-semibold">Graph anomalies</h3>
-        <FindingsList findings={anomalies} emptyText="The evidence graph found no anomalies." />
-      </section>
     </div>
   );
 }
@@ -398,7 +393,6 @@ const eventLabels: Record<string, string> = {
   bill_edited: "Invoice edited",
   dispute_resolved: "Dispute resolved",
   carrier_name_matched: "Carrier matched by name",
-  graph_anomalies_unavailable: "Evidence graph unavailable",
   agent_retry_scheduled: "Audit retry scheduled",
   review_resume_failed: "Review could not be applied",
 };

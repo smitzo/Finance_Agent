@@ -26,7 +26,7 @@ Manually joining all of this evidence is slow. Fully delegating it to an LLM wou
 - Tenant-scoped authentication and data access.
 - Retry-safe intake through an optional idempotency key.
 - Deterministic duplicate, carrier, contract, rate, surcharge, base-charge, weight, UOM, and total checks.
-- Neo4j traversal of carrier, contract, lane, shipment, BOL, and prior-bill relationships.
+- PostgreSQL lookups across carriers, contracts, lanes, shipments, BOLs, and earlier bills.
 - LLM-assisted carrier normalization, overlapping-contract selection, and readable explanations.
 - Celery-backed asynchronous processing with Redis queueing.
 - PostgreSQL-backed LangGraph checkpoints for durable human review.

@@ -20,8 +20,8 @@ Synthetic IDs use `DEMO-` and `CAR-DEMO` prefixes. Contact addresses use reserve
 
 | Scenario | Records | Evidence being exercised | Expected control path |
 |---|---:|---|---|
-| Rate outlier | 1 | Bill rate 45% above contract | Rate error and graph outlier; dispute |
-| Weight overbill | 1 | Billed weight exceeds BOL | Weight error and graph anomaly; dispute |
+| Rate outlier | 1 | Bill rate 45% above contract | Rate error and outlier; dispute |
+| Weight overbill | 1 | Billed weight exceeds BOL | Weight errors; dispute |
 | Duplicate number | 2 | One canonical bill plus a paired carrier-name-only duplicate | Canonical path remains valid; paired duplicate rejects |
 | Total mismatch | 1 | Total differs from base + FSC + GST | Hard deterministic blocker; no LLM |
 | Fuel surcharge mismatch | 1 | FSC is wrong while total remains internally consistent | FSC error |
@@ -29,7 +29,7 @@ Synthetic IDs use `DEMO-` and `CAR-DEMO` prefixes. Contact addresses use reserve
 | Future contract | 1 | Bill predates effective date | Contract-date error |
 | Minimum weight not met | 1 | Bill is below rate-row minimum | Eligibility error |
 | Missing BOL | 1 | Shipment has no delivery evidence | Warning and confidence reduction |
-| Missing shipment reference | 1 | Bill cannot traverse to shipment/BOL | Graph and BOL warnings; review path |
+| Missing shipment reference | 1 | Bill names no shipment | Shipment and BOL warnings; review path |
 | No matching contract | 1 | Carrier and lane have no contract | No-contract error |
 | UOM mismatch | 1 | Per-kg bill against FTL-only rate | Rate/UOM warnings; human review |
 | Base-charge mismatch | 1 | Base differs from contracted calculation | Base-charge error |
@@ -100,7 +100,7 @@ curl -H "Authorization: Bearer $TOKEN" -X DELETE \
   http://localhost:8000/admin/demo
 ```
 
-Cleanup deletes only demo-prefixed records in the selected tenant, then rebuilds that tenant's graph. It does not remove migrations, non-demo records, or Compose volumes.
+Cleanup deletes only demo-prefixed records in the selected tenant. It does not remove migrations, non-demo records, or Compose volumes.
 
 ## What the demo does not prove
 

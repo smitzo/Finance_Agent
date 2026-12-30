@@ -142,7 +142,6 @@ class RateLimitMiddleware:
         # (method, path pattern, limiter): expensive work gets its own budget.
         self.expensive = [
             ("POST", re.compile(r"^/admin/demo/load$"), SlidingWindowLimiter(3, 600)),
-            ("POST", re.compile(r"^/admin/rebuild-graph$"), SlidingWindowLimiter(3, 600)),
             ("POST", re.compile(r"^/scoring-policy/preview$"), SlidingWindowLimiter(20, 60)),
             ("POST", re.compile(r"^/freight-bills(/bulk)?$"), SlidingWindowLimiter(20, 60)),
             ("POST", re.compile(r"^/freight-bills/[^/]+/reaudit$"), SlidingWindowLimiter(60, 60)),

@@ -118,13 +118,12 @@ class Settings(BaseSettings):
     llm_debug_payloads: bool = False
     llm_circuit_breaker_cooldown_seconds: int = 60
 
-    # Graph backend
-    graph_backend: str = "neo4j"            # "neo4j" | "memory"
-    neo4j_uri: str = "bolt://localhost:7687"
-    neo4j_user: str = "neo4j"
-    neo4j_password: str = ""
-    neo4j_database: str = "neo4j"
-    neo4j_max_connection_pool_size: int = 50
+    # Neo4j is switched off; see app/services/neo4j_graph.py.
+    # neo4j_uri: str = "bolt://localhost:7687"
+    # neo4j_user: str = "neo4j"
+    # neo4j_password: str = ""
+    # neo4j_database: str = "neo4j"
+    # neo4j_max_connection_pool_size: int = 50
 
     # Agent thresholds
     auto_approve_threshold: float = 0.85     # confidence >= this → auto_approve

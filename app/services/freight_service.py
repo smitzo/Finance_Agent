@@ -192,7 +192,6 @@ async def persist_result(
         "bols_count": len(state.get("bols", [])),
         "prior_billed_weight": state.get("prior_billed_weight", 0),
         "prior_bill_ids": state.get("prior_bill_ids", []),
-        "graph_anomalies": state.get("graph_anomalies", []),
     }
     if many:
         result_evidence["lines"] = [_line_evidence(part) for part in state["lines"]]
@@ -361,7 +360,8 @@ STALE_PENDING_SECONDS = 120
 
 RESULT_EVIDENCE_KEYS = {
     "findings", "chosen_contract", "ambiguity_note", "shipment", "bols_count",
-    "prior_billed_weight", "prior_bill_ids", "graph_anomalies",
+    "prior_billed_weight", "prior_bill_ids",
+    "graph_anomalies",  # from older audits, whose findings repeat it
     "scoring_policy", "risk_assessment", "contract_ambiguous", "carrier_match", "settlement", "lines",
 }
 

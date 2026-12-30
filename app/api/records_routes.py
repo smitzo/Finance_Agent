@@ -2,8 +2,7 @@
 
 Reads need any role, create/update needs reviewer, delete needs admin. Deletes
 that would orphan dependent records are refused with 409 and say what depends
-on the record. Edits refresh the Neo4j projection best-effort; audits read
-PostgreSQL, so a stale projection never changes a decision.
+on the record.
 """
 
 from __future__ import annotations
@@ -37,7 +36,6 @@ from app.models.db_models import (
 )
 from app.services.bill_lines import has_line
 from app.services.bill_views import bill_summary
-from app.services.graph_service import deferred_graph_refresh, refresh_graph
 
 router = APIRouter(tags=["Records"])
 settings = get_settings()
@@ -234,7 +232,6 @@ async def create_carrier(
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(status_code=409, detail="Carrier ID or code already exists") from exc
-    await refresh_graph(db, tenant_id)
     return carrier_row(carrier)
 
 
@@ -266,7 +263,6 @@ async def update_carrier(
         if value is not None or field in {"gstin", "bank_account", "onboarded_on"}:
             setattr(carrier, field, value)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return await _carrier_with_counts(db, tenant_id, carrier_id)
 
 
@@ -287,7 +283,6 @@ async def delete_carrier(
         raise _conflict(f"Carrier {carrier_id}", dependants)
     await db.delete(carrier)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return Response(status_code=204)
 
 
@@ -461,7 +456,6 @@ async def create_contract(
     cc = CarrierContract(id=contract_id, tenant_id=tenant_id, **data)
     db.add(cc)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return await _contract_out(db, cc)
 
 
@@ -502,7 +496,6 @@ async def update_contract(
         if value is not None or field in {"notes", "extra_charges", "volumetric_divisor"}:
             setattr(cc, field, value)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return await _contract_out(db, cc)
 
 
@@ -519,7 +512,6 @@ async def delete_contract(
         raise _conflict(f"Contract {contract_id}", {"shipments": shipments})
     await db.delete(cc)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return Response(status_code=204)
 
 
@@ -702,7 +694,6 @@ async def create_shipment(
             raise HTTPException(status_code=409, detail=f"BOL ID {bol_id} already exists")
         db.add(BillOfLading(id=bol_id, tenant_id=tenant_id, shipment_id=shipment_id, **bol.model_dump(exclude={"id"})))
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return await _shipment_detail(db, tenant_id, shipment_id)
 
 
@@ -732,7 +723,6 @@ async def update_shipment(
         if value is not None or field in {"contract_id", "notes", "volume_m3", "extra_services"}:
             setattr(shipment, field, (value or None) if field == "contract_id" else value)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return await _shipment_detail(db, tenant_id, shipment_id)
 
 
@@ -753,7 +743,6 @@ async def delete_shipment(
     ))
     await db.delete(shipment)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return Response(status_code=204)
 
 
@@ -772,7 +761,6 @@ async def add_bol(
     bol = BillOfLading(id=bol_id, tenant_id=tenant_id, shipment_id=shipment_id, **payload.model_dump(exclude={"id"}))
     db.add(bol)
     await db.commit()
-    await refresh_graph(db, tenant_id)
     return bol_row(bol)
 
 
@@ -788,7 +776,6 @@ async def update_bol(
         if value is not None or field == "notes":
             setattr(bol, field, value)
     await db.commit()
-    await refresh_graph(db, user.tenant_id)
     return bol_row(bol)
 
 
@@ -801,7 +788,6 @@ async def delete_bol(
     bol = await _tenant_record(db, user.tenant_id, BillOfLading, bol_id)
     await db.delete(bol)
     await db.commit()
-    await refresh_graph(db, user.tenant_id)
     return Response(status_code=204)
 
 
@@ -985,7 +971,7 @@ class BulkRecordsIn(BaseModel):
 
 async def _bulk_records(payload: BulkRecordsIn, db: AsyncSession, user: AuthenticatedUser, *, model,
                         statuses: tuple[str, ...], status_role: str, delete_one) -> dict:
-    """Delete or change the status of many records with the single-record rules, then refresh the graph once."""
+    """Delete or change the status of many records with the single-record rules."""
     if payload.action == "set_status":
         if payload.status not in statuses:
             raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(statuses)}")
@@ -996,25 +982,22 @@ async def _bulk_records(payload: BulkRecordsIn, db: AsyncSession, user: Authenti
         raise HTTPException(status_code=403, detail=f"{minimum.capitalize()} role required")
     tenant_id = user.tenant_id
     items = []
-    with deferred_graph_refresh():
-        for record_id in dict.fromkeys(payload.ids):
-            try:
-                if payload.action == "delete":
-                    await delete_one(record_id, db, user)
-                else:
-                    record = (await db.execute(
-                        select(model).where(model.tenant_id == tenant_id, model.id == record_id)
-                    )).scalars().first()
-                    if record is None:
-                        raise HTTPException(status_code=404, detail=f"{record_id} not found")
-                    record.status = payload.status
-                    await db.commit()
-                items.append({"id": record_id, "ok": True})
-            except HTTPException as exc:
-                await db.rollback()
-                items.append({"id": record_id, "ok": False, "error": str(exc.detail)})
-    if any(item["ok"] for item in items):
-        await refresh_graph(db, tenant_id)
+    for record_id in dict.fromkeys(payload.ids):
+        try:
+            if payload.action == "delete":
+                await delete_one(record_id, db, user)
+            else:
+                record = (await db.execute(
+                    select(model).where(model.tenant_id == tenant_id, model.id == record_id)
+                )).scalars().first()
+                if record is None:
+                    raise HTTPException(status_code=404, detail=f"{record_id} not found")
+                record.status = payload.status
+                await db.commit()
+            items.append({"id": record_id, "ok": True})
+        except HTTPException as exc:
+            await db.rollback()
+            items.append({"id": record_id, "ok": False, "error": str(exc.detail)})
     succeeded = sum(item["ok"] for item in items)
     return {"action": payload.action, "succeeded": succeeded, "failed": len(items) - succeeded, "items": items}
 

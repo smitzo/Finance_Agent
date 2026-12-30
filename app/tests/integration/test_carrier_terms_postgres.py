@@ -148,13 +148,8 @@ async def test_agreed_extras_are_paid_once_per_shipment(workspace):
 
 @pytest.mark.asyncio
 async def test_volumetric_weight_is_payable_only_from_our_volume(workspace):
-    from app.services.graph_service import get_graph_service
-    from app.db.session import AsyncSessionLocal
-
     await workspace.shipment("SHP-BULKY", [60], volume_m3=0.6)       # 120 kg by size
     await workspace.shipment("SHP-UNMEASURED", [60])
-    async with AsyncSessionLocal() as db:  # so the graph's own weight check runs too
-        await get_graph_service().build(db, workspace.tenant)
 
     inflated = await workspace.audit("SHP-BULKY", 160, 12.0)
     assert inflated["decision"] == "dispute" and "volumetric" in inflated["issues"]["WEIGHT_MISMATCH"]["message"]
@@ -164,3 +159,19 @@ async def test_volumetric_weight_is_payable_only_from_our_volume(workspace):
     await workspace.shipment("SHP-BULKY-2", [60], volume_m3=0.6)
     fair = await workspace.audit("SHP-BULKY-2", 120, 12.0)  # and the slab follows the 120 kg
     assert (fair["decision"], fair["issues"]) == ("auto_approve", {})
+
+
+@pytest.mark.asyncio
+async def test_a_new_rate_applies_to_the_next_bill(workspace):
+    from app.db.session import AsyncSessionLocal
+    from app.models.db_models import CarrierContract
+
+    await workspace.shipment("SHP-OLD", [500])
+    await workspace.shipment("SHP-NEW", [500])
+    assert (await workspace.audit("SHP-OLD", 500, 12.0))["decision"] == "auto_approve"
+    async with AsyncSessionLocal() as db:
+        contract = await db.get(CarrierContract, (workspace.tenant, "CC-A"))
+        contract.rate_card = [{**row, "rate_per_kg": row["rate_per_kg"] * 2} for row in SLABS]
+        await db.commit()
+    raised = await workspace.audit("SHP-NEW", 500, 24.0)
+    assert (raised["decision"], raised["issues"]) == ("auto_approve", {})

@@ -1,4 +1,4 @@
-import { Building2, Database, Handshake, KeyRound, Network, Pencil, Plus, ShieldCheck, Trash2, UserRound } from "lucide-react";
+import { Building2, Database, Handshake, KeyRound, Pencil, Plus, ShieldCheck, Trash2, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -344,7 +344,6 @@ function DataTab() {
 
   const actions = [
     { key: "load", title: "Load demo data", text: "Adds sample carriers, contracts, shipments and invoices tagged as demo data, so you can try the full workflow.", button: <Button variant="secondary" loading={busy === "load"} onClick={() => void run("load", api.loadDemo)}>Load demo data</Button>, icon: <Database className="h-4 w-4" /> },
-    { key: "rebuild", title: "Rebuild evidence graph", text: "Re-syncs the relationship graph used for anomaly detection from the database. Safe to run any time.", button: <Button variant="secondary" loading={busy === "rebuild"} onClick={() => void run("rebuild", api.rebuildGraph)}>Rebuild graph</Button>, icon: <Network className="h-4 w-4" /> },
     { key: "demo", title: "Remove demo data", text: "Deletes only records created by “Load demo data”. Your own records are untouched.", button: <Button variant="secondary" onClick={() => setConfirm("demo")}>Remove demo data</Button>, icon: <Trash2 className="h-4 w-4" /> },
   ];
 

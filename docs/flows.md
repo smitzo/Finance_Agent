@@ -62,16 +62,13 @@ For bulk intake, each accepted item is committed through the same service logic 
 sequenceDiagram
     participant Worker
     participant DB as PostgreSQL
-    participant Graph as Neo4j
     participant LG as LangGraph
     participant Model as OpenAI
 
     Worker->>DB: atomically claim pending bill, store thread/task IDs
     Worker->>DB: load the bill
-    Worker->>Graph: add current bill node (best effort)
     Worker->>LG: start durable thread
     LG->>DB: load carrier/contracts/shipment/BOLs and earlier-ingested bills
-    LG->>Graph: supplemental anomalies (skipped if unavailable)
     LG->>LG: run deterministic rules
     alt hard deterministic blocker
         LG->>LG: skip model calls
@@ -113,9 +110,8 @@ The worker also writes the final business result to normal PostgreSQL tables, ad
 1. `POST /admin/demo/load` removes only demo-prefixed records for the current tenant.
 2. It inserts synthetic company, partner, carrier, contract, shipment, BOL, bill, and audit records.
 3. Each bill stores its demo category, scenario, and expected behavior in `evidence`.
-4. The API rebuilds the tenant graph once.
-5. All 120 bills are queued through the same Celery path as normal bills.
-6. `DELETE /admin/demo` removes only the synthetic portfolio and rebuilds the tenant graph.
+4. All 120 bills are queued through the same Celery path as normal bills.
+5. `DELETE /admin/demo` removes only the synthetic portfolio.
 
 ## Failure flow
 
@@ -124,4 +120,4 @@ The worker also writes the final business result to normal PostgreSQL tables, ad
 - Connection and timeout task failures retry with backoff up to three times.
 - Unhandled agent errors move the bill to `awaiting_review`, add an `agent_error` audit event, and retain the exception message for operators.
 - Provider quota/rate-limit failures open a process-local circuit breaker; deterministic processing continues.
-- Health endpoints isolate API, database, and graph reachability.
+- Health endpoints isolate API and database reachability.

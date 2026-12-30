@@ -36,7 +36,7 @@ pip install -r requirements-dev.txt   # tests
 
 `requirements.txt` lists the top-level dependencies; `requirements.lock` pins the complete resolved set that images and CI install. After changing `requirements.txt`, regenerate the lock with the command at the top of `requirements.lock`.
 
-Provide reachable PostgreSQL, Redis, and Neo4j endpoints, then run:
+Provide reachable PostgreSQL and Redis endpoints, then run:
 
 ```bash
 alembic upgrade head

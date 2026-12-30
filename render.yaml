@@ -47,10 +47,6 @@ services:
           type: keyvalue
           name: freightflow-queue
           property: connectionString
-      # No Neo4j host: the in-memory projection is rebuilt from PostgreSQL.
-      # To use Neo4j AuraDB instead, set GRAPH_BACKEND=neo4j and NEO4J_*.
-      - key: GRAPH_BACKEND
-        value: memory
       # demo/demo opens the shared demo workspace, which cannot change
       # workspace-wide settings. Set BOOTSTRAP_AUTH_ENABLED=false to turn it off.
       - key: BOOTSTRAP_AUTH_ENABLED

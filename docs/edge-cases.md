@@ -40,7 +40,7 @@
 | Held line billed again after a part payment | Payable: a line paid ₹0 no longer claims its shipment | `_claim` |
 | Many lines with overlapping contracts | At most 10 model choices per bill, then the lowest agreed rate | `resolve_ambiguity` |
 | Missing BOL | Warning and confidence reduction | `check_weight_vs_bol` |
-| Overbilled weight | Hard error/dispute | Rule plus graph anomaly |
+| Overbilled weight | Hard error/dispute | Two rules: tolerance and gross difference |
 | Underbilled weight | Warning | Weight rule |
 | Inconsistent total (beyond ₹1) | Hard error; skip model (lines of a long bill are still checked) | `check_total_amount` |
 | Model unavailable | Deterministic fallback or no fuzzy match; reviewed bills never wait on the model | LLM service |
@@ -56,7 +56,6 @@
 | Transient database or network error in a worker | Bill returns to `pending` and the task retries with backoff | Watch `agent_retry_scheduled` events |
 | Non-transient agent error | Bill becomes `failed` with the error recorded | Correct or re-audit from the UI |
 | PostgreSQL unavailable | Health fails and processing cannot commit | Fail closed; restore database connectivity |
-| Neo4j unavailable | Audits continue from PostgreSQL; supplemental graph anomalies are skipped and recorded | Alert and rebuild the projection |
 | LLM unavailable | Exact checks continue | Review increased unresolved/fuzzy cases |
 | Review delayed | Durable checkpoint remains | Track queue age and service-level objective |
 | Duplicate task delivery | Atomic claim; the second task is skipped | None |
@@ -75,7 +74,6 @@ These are current limitations, not implemented safeguards:
 - MFA depends on the configured identity provider; password-only workspaces have none, and workspace admins keep password sign-in even when SSO is required.
 - An email can belong to only one workspace account.
 - A committed bill and its Celery message are not atomically coupled; re-audit recovers lost messages manually.
-- Neo4j projection freshness has no stored watermark or reconciliation job.
 - Bulk intake is bounded only by API request limits and per-item work; very large files need asynchronous import jobs.
 
 ## Recommended handling patterns
@@ -91,10 +89,6 @@ Model unavailability should never disable exact checks. Record the fallback used
 ### Make retries idempotent
 
 Use idempotency keys at intake, unique event keys for audit writes, a processing lease/version on bills, and a transactional outbox for queue publication.
-
-### Reconcile derived stores
-
-Periodically compare PostgreSQL record counts/versions with Neo4j projection watermarks. Rebuild one tenant at a time without allowing workers to delete shared data concurrently.
 
 ### Test boundary values
 

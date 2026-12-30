@@ -38,7 +38,6 @@ flowchart LR
     API -->|queue| REDIS[(Redis)]
     REDIS --> WORKER[Celery worker<br/>LangGraph audit]
     WORKER -->|results and checkpoints| PG
-    WORKER -->|related evidence| NEO[(Neo4j)]
     WORKER -. ambiguous cases only .-> LLM[OpenAI]
 ```
 

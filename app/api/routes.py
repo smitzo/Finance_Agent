@@ -57,7 +57,6 @@ from app.services.freight_service import (
     reset_for_reaudit,
     submitted_carrier_id,
 )
-from app.services.graph_service import deferred_graph_refresh, get_graph_service, refresh_graph
 from app.services.throttle import SlidingWindowLimiter
 from app.services.metrics_service import get_metrics
 from app.worker.tasks import enqueue_bill, enqueue_review_resume
@@ -311,13 +310,6 @@ async def health_db(db: AsyncSession = Depends(get_db)) -> dict:
     return {"status": "ok", "database": "connected", "timestamp": datetime.utcnow().isoformat()}
 
 
-@router.get("/health/graph")
-async def health_graph() -> dict:
-    graph_service = get_graph_service()
-    result = await graph_service.health()
-    return {**result, "timestamp": datetime.utcnow().isoformat()}
-
-
 @router.get("/workflows")
 async def list_workflows() -> list[dict]:
     return [
@@ -328,17 +320,6 @@ async def list_workflows() -> list[dict]:
         }
         for workflow in SUPPORTED_WORKFLOWS.values()
     ]
-
-
-@router.post("/admin/rebuild-graph", tags=["Admin"], summary="Rebuild in-memory graph")
-async def rebuild_graph(
-    db: AsyncSession = Depends(get_db),
-    tenant_id: str = Depends(current_tenant),
-    _: AuthenticatedUser = Depends(require_workspace_owner),
-) -> dict:
-    graph_service = get_graph_service()
-    await graph_service.build(db, tenant_id)
-    return {"status": "ok", "tenant_id": tenant_id, "message": "Graph rebuilt from database"}
 
 
 demo_reset_limiter = SlidingWindowLimiter(1, 120)
@@ -365,8 +346,6 @@ async def load_and_process_demo_data(
     else:
         result = await load_demo_data(db, tenant_id)
 
-    graph_service = get_graph_service()
-    await graph_service.build(db, tenant_id)
 
     correlation_id = current_correlation_id()
     for bill_data in result["bill_payloads"]:
@@ -408,8 +387,6 @@ async def remove_demo_data(
     _: AuthenticatedUser = Depends(require_workspace_owner),
 ) -> dict:
     removed = await clear_demo_data(db, tenant_id)
-    graph_service = get_graph_service()
-    await graph_service.build(db, tenant_id)
     return {
         "status": "ok",
         "message": "Demo data removed. Seed and non-demo records were not touched.",
@@ -431,8 +408,6 @@ async def remove_all_data(
         )
 
     removed = await clear_all_data(db, tenant_id)
-    graph_service = get_graph_service()
-    await graph_service.build(db, tenant_id)
     return {
         "status": "ok",
         "message": "All application data removed. Database schema remains intact.",
@@ -690,7 +665,6 @@ async def delete_freight_bill(
     await db.delete(fb)
     await db.commit()
     logger.info("[%s] Freight bill deleted by %s", bill_id, user.username)
-    await refresh_graph(db, user.tenant_id)
     return Response(status_code=204)
 
 
@@ -876,21 +850,18 @@ async def bulk_freight_bills(
     if payload.action == "delete" and not user.has_role("admin"):
         raise HTTPException(status_code=403, detail="Admin role required")
     items = []
-    with deferred_graph_refresh():
-        for bill_id in dict.fromkeys(payload.ids):
-            try:
-                if payload.action == "reaudit":
-                    await reaudit_freight_bill(bill_id, db, user)
-                elif payload.action == "delete":
-                    await delete_freight_bill(bill_id, db, user)
-                else:
-                    decision = ReviewDecisionIn(reviewer_decision=payload.action, reviewer_notes=payload.notes)
-                    await submit_review(bill_id, decision, db, user)
-                items.append({"id": bill_id, "ok": True})
-            except HTTPException as exc:
-                await db.rollback()
-                items.append({"id": bill_id, "ok": False, "error": str(exc.detail)})
-    if payload.action == "delete" and any(item["ok"] for item in items):
-        await refresh_graph(db, user.tenant_id)
+    for bill_id in dict.fromkeys(payload.ids):
+        try:
+            if payload.action == "reaudit":
+                await reaudit_freight_bill(bill_id, db, user)
+            elif payload.action == "delete":
+                await delete_freight_bill(bill_id, db, user)
+            else:
+                decision = ReviewDecisionIn(reviewer_decision=payload.action, reviewer_notes=payload.notes)
+                await submit_review(bill_id, decision, db, user)
+            items.append({"id": bill_id, "ok": True})
+        except HTTPException as exc:
+            await db.rollback()
+            items.append({"id": bill_id, "ok": False, "error": str(exc.detail)})
     succeeded = sum(item["ok"] for item in items)
     return {"action": payload.action, "succeeded": succeeded, "failed": len(items) - succeeded, "items": items}

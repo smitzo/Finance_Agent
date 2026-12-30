@@ -60,7 +60,7 @@ DEMO_EDGE_SCENARIOS = (
 )
 
 DEMO_SCENARIO_EXPECTATIONS = {
-    "rate_outlier": "Dispute after deterministic and graph rate checks detect a material overcharge.",
+    "rate_outlier": "Dispute because the billed rate is far above the contract.",
     "weight_overbill": "Dispute because billed weight exceeds connected BOL evidence.",
     "duplicate_number": "Establish one canonical bill and reject the paired bill that reuses its carrier bill number.",
     "total_mismatch": "Do not call the LLM; surface an internally inconsistent invoice total.",

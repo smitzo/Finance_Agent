@@ -33,7 +33,7 @@ For a ₹1 crore invoice, a single ₹10 base overcharge scores 10 (severity onl
 
 ## Preview and operational limits
 
-`POST /scoring-policy/preview` accepts the candidate configuration and compares routing/risk on up to 200 recent scored audits in the current tenant. It uses saved findings and ambiguity evidence, not a rerun of database, graph or model checks. Older evidence without the ambiguity flag is skipped. Baseline routing is reconstructed from the audit's original policy; reviewer overrides are not treated as the original agent decision. The response includes counts, changed outcomes and risk scores; it mutates neither bills nor policies. It measures differences, not accuracy.
+`POST /scoring-policy/preview` accepts the candidate configuration and compares routing/risk on up to 200 recent scored audits in the current tenant. It uses saved findings and ambiguity evidence, not a rerun of database or model checks. Older evidence without the ambiguity flag is skipped. Baseline routing is reconstructed from the audit's original policy; reviewer overrides are not treated as the original agent decision. The response includes counts, changed outcomes and risk scores; it mutates neither bills nor policies. It measures differences, not accuracy.
 
 The Exceptions screen defaults to descending risk, with oldest-first ties and unscored invoices last; operators can choose oldest first. `GET /freight-bills?sort=-risk_score` sorts before pagination. The legacy `/review-queue` retains oldest-first behavior. Policy snapshots and per-factor contributions are recorded in decision audit events and bill evidence.
 

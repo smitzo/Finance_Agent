@@ -22,7 +22,6 @@ from app.config import get_settings
 from app.db.session import AsyncSessionLocal, database_url, engine
 from app.observability import configure_logging, correlation_middleware
 from app.services.throttle import RateLimitMiddleware
-from app.services.graph_service import get_graph_service
 from app.worker.recovery import QueueRecovery
 
 settings = get_settings()
@@ -93,9 +92,6 @@ async def startup() -> None:
     logger.info("Startup: database connectivity check passed")
 
     async with AsyncSessionLocal() as db:
-        graph_service = get_graph_service()
-        await graph_service.build(db, settings.default_tenant_id)
-        logger.info("Startup: graph built successfully for tenant=%s", settings.default_tenant_id)
         try:
             from app.services.demo_data_service import purge_expired_auth_rows
 
@@ -114,9 +110,4 @@ async def shutdown() -> None:
     recovery = getattr(app.state, "queue_recovery", None)
     if recovery is not None:
         await recovery.stop()
-    graph_service = get_graph_service()
-    close = getattr(graph_service.backend, "close", None)
-    if close:
-        await close()
-        logger.info("Shutdown: graph backend closed")
     await engine.dispose()

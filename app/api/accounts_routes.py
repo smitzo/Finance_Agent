@@ -234,19 +234,13 @@ async def ensure_demo_workspace(db: AsyncSession, tenant_id: str) -> None:
         return
     result = await reset_demo_workspace(db, tenant_id)
     if result is not None:
-        await process_demo_data(db, tenant_id, result, "demo-sign-in")
+        process_demo_data(tenant_id, result, "demo-sign-in")
 
 
-async def process_demo_data(db: AsyncSession, tenant_id: str, result: dict, correlation_id: str) -> None:
-    """Project freshly loaded demo data into the graph and queue its bills for audit."""
+def process_demo_data(tenant_id: str, result: dict, correlation_id: str) -> None:
+    """Queue freshly loaded demo bills for audit."""
     from app.worker.tasks import enqueue_bill
 
-    try:
-        from app.services.graph_service import get_graph_service
-
-        await get_graph_service().build(db, tenant_id)
-    except Exception as exc:  # projection is supplemental
-        logger.warning("Graph build after demo load failed: %s", exc)
     for bill in result["bill_payloads"]:
         try:
             enqueue_bill(bill["id"], tenant_id, correlation_id)
