@@ -227,7 +227,16 @@ class FreightBillStatus(str, enum.Enum):
     failed = "failed"
 
 
+# What a line says, as the transporter printed it. The audit's results are the other columns.
+LINE_INPUT_FIELDS = (
+    "lr_number", "vehicle_number", "shipment_reference", "lane", "billed_weight_kg", "rate_per_kg",
+    "billing_unit", "base_charge", "fuel_surcharge", "extra_charges",
+)
+
+
 class FreightBill(Base):
+    """A transporter's bill. Charges, weight, shipment and lane are the totals of
+    its lines; GST and the total are charged once per bill."""
     __tablename__ = "freight_bills"
     __table_args__ = (
         Index("ix_freight_bills_tenant_risk", "tenant_id", "status", "risk_score"),
@@ -262,6 +271,7 @@ class FreightBill(Base):
     gst_amount = Column(Numeric(14, 2, asdecimal=False))
     total_amount = Column(Numeric(14, 2, asdecimal=False))
     approved_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    line_count = Column(Integer, nullable=False, default=1, server_default="1")
 
     # Processing state
     status = Column(SAEnum(FreightBillStatus), default=FreightBillStatus.pending)
@@ -292,6 +302,54 @@ class FreightBill(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+    # Deleting a bill deletes its lines in the database.
+    lines = relationship("FreightBillLine", order_by="FreightBillLine.line_number", lazy="raise",
+                         cascade="all, delete-orphan", passive_deletes=True)
+
+    LINE_FIELDS_ON_BILL = tuple(f for f in LINE_INPUT_FIELDS if f not in {"lr_number", "vehicle_number"})
+
+    def __init__(self, lines: list[dict] | None = None, **columns):
+        """Every new bill has a line; without ``lines`` it is one line repeating the bill's columns."""
+        super().__init__(**columns)
+        given = lines or [{field: columns.get(field) for field in self.LINE_FIELDS_ON_BILL}]
+        self.lines = [FreightBillLine(line_number=number, **line) for number, line in enumerate(given, start=1)]
+
+
+class FreightBillLine(Base):
+    """One lorry receipt on a bill, before GST, and what the audit decided about it."""
+    __tablename__ = "freight_bill_lines"
+    __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "freight_bill_id", "line_number", name="pk_freight_bill_lines"),
+        ForeignKeyConstraint(["tenant_id", "freight_bill_id"], ["freight_bills.tenant_id", "freight_bills.id"],
+                             name="fk_freight_bill_lines_bill", ondelete="CASCADE"),
+        Index("ix_freight_bill_lines_shipment", "tenant_id", "shipment_reference"),
+    )
+
+    tenant_id = Column(String(64), nullable=False)
+    freight_bill_id = Column(String, nullable=False)
+    line_number = Column(Integer, nullable=False)
+
+    lr_number = Column(String(60), nullable=True)
+    vehicle_number = Column(String(20), nullable=True)
+    shipment_reference = Column(String, nullable=True)
+    lane = Column(String(30), nullable=True)
+    billed_weight_kg = Column(Float, nullable=True)
+    rate_per_kg = Column(Numeric(12, 4, asdecimal=False), nullable=True)
+    billing_unit = Column(String(20), nullable=True)
+    base_charge = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    fuel_surcharge = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    extra_charges = Column(JSON(none_as_null=True), nullable=True)
+
+    # Set by the audit; the four amounts add up to the line's charges.
+    contract_id = Column(String, nullable=True)
+    outcome = Column(String(20), nullable=True)      # pay | pay_agreed | hold | cannot_verify
+    payable_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    disputed_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    held_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    unverified_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    charges = Column(JSON(none_as_null=True), nullable=True)
 
 
 class AuditLog(Base):

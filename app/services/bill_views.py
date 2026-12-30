@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from app.models.db_models import FreightBill
+from app.models.db_models import FreightBill, FreightBillLine
+from app.services.bill_lines import line_values
 
 ISSUE_SEVERITIES = ("error", "warn")
 _SEVERITY_ORDER = {"error": 0, "warn": 1}
@@ -32,6 +33,7 @@ def bill_summary(fb: FreightBill) -> dict:
         "shipment_reference": fb.shipment_reference,
         "lane": fb.lane,
         "billed_weight_kg": fb.billed_weight_kg,
+        "line_count": fb.line_count,
         "total_amount": fb.total_amount,
         "approved_amount": fb.approved_amount,
         "status": _status(fb),
@@ -46,9 +48,25 @@ def bill_summary(fb: FreightBill) -> dict:
     }
 
 
-def bill_detail(fb: FreightBill) -> dict:
+def line_view(line: FreightBillLine) -> dict:
+    return {
+        "line_number": line.line_number,
+        **line_values(line),
+        "extra_charges": line.extra_charges or [],
+        "contract_id": line.contract_id,
+        "outcome": line.outcome,
+        "payable_amount": line.payable_amount,
+        "disputed_amount": line.disputed_amount,
+        "held_amount": line.held_amount,
+        "unverified_amount": line.unverified_amount,
+        "charges": line.charges or [],
+    }
+
+
+def bill_detail(fb: FreightBill, lines: list[FreightBillLine]) -> dict:
     return {
         **bill_summary(fb),
+        "lines": [line_view(line) for line in lines],
         "tenant_id": fb.tenant_id,
         "workflow_type": fb.workflow_type,
         "idempotency_key": fb.idempotency_key,

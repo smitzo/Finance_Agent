@@ -278,6 +278,7 @@ async def test_bill_list_correction_dispute_resolution_and_metrics(api):
 
     edited = await api.patch(f"/freight-bills/{first}", headers=admin, json={"fuel_surcharge": 400, "note": "per FSC table"})
     assert edited.status_code == 200, edited.text
+    assert [line["fuel_surcharge"] for line in edited.json()["lines"]] == [400]
     assert edited.json()["status"] == "pending" and edited.json()["fuel_surcharge"] == 400
     assert first in api.queued
     audit = (await api.get(f"/freight-bills/{first}/audit", headers=admin)).json()

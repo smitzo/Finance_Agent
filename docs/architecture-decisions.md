@@ -134,6 +134,10 @@ A lane may appear several times in a rate card, once per weight range. The slab 
 
 An extra charge needs two facts: the contract agreed an amount, and the shipment records that the service was used. Amounts are per shipment, so a second bill cannot charge pickup again. Volumetric weight likewise uses the volume the shipper recorded, not dimensions printed on the invoice; otherwise the carrier would be both claimant and witness. Terms live on the contract, not on each rate row, because carriers quote them once for all lanes. Extra lines are JSON on the bill: they are always read with it and never queried alone.
 
+## A bill has lines, and keeps their totals
+
+A transporter's bill may cover a whole month, so each lorry receipt is a row in `freight_bill_lines` with its own shipment, weight and charges. GST and the total stay on the bill, where the transporter charges them. The bill's own charge and weight columns remain as the sum of its lines, which keeps lists, exports and metrics to one table; shipment and lane are filled on the bill only when every line shares them. The model's constructor always creates the lines, so no writer can store a bill without one.
+
 ## Idempotent workers and locked reviews
 
 Tasks carry only identifiers. A worker claims a bill with a single conditional `UPDATE` (`pending`, or `processing` under its own task ID for redelivery), so duplicate deliveries do nothing. Transient infrastructure errors return the bill to `pending` and retry with backoff; other errors mark it `failed`, visible to operators, instead of leaving it stuck in `processing`.

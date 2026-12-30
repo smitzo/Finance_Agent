@@ -39,6 +39,7 @@ from app.observability import current_correlation_id
 from app.workflows import FREIGHT_AUDIT, SUPPORTED_WORKFLOWS, is_supported_workflow
 from app.services.admin_data_service import clear_all_data
 from app.services.bill_export import LAYOUTS, stream_bills_csv
+from app.services.bill_lines import load_lines, mirror_single_line
 from app.services.bill_views import bill_detail, bill_summary
 from app.services.checkpoint_cleanup import forget_threads
 from app.services.demo_data_service import clear_demo_data, load_demo_data, reset_demo_workspace
@@ -541,7 +542,7 @@ async def get_freight_bill(
     db: AsyncSession = Depends(get_db),
     tenant_id: str = Depends(current_tenant),
 ) -> dict:
-    return bill_detail(await _tenant_bill(db, tenant_id, bill_id))
+    return bill_detail(await _tenant_bill(db, tenant_id, bill_id), await load_lines(db, tenant_id, bill_id))
 
 
 def _comparable(value):
@@ -593,6 +594,9 @@ async def correct_freight_bill(
         )
         for field, change in changes.items():
             setattr(fb, field, change["to"])
+        lines = await load_lines(db, tenant_id, bill_id)
+        if lines:
+            mirror_single_line(fb, lines[0])
         fb.approved_amount = None
         fb.resolution = fb.resolution_notes = fb.resolved_by = fb.resolved_at = None
         await db.commit()
@@ -604,7 +608,7 @@ async def correct_freight_bill(
 
     fb.celery_task_id = enqueue_bill(bill_id, tenant_id, fb.correlation_id or "")
     await db.commit()
-    return bill_detail(fb)
+    return bill_detail(fb, lines)
 
 
 @router.delete("/freight-bills/{bill_id}", status_code=204)
@@ -746,7 +750,7 @@ async def resolve_dispute(
         },
     ))
     await db.commit()
-    return bill_detail(fb)
+    return bill_detail(fb, await load_lines(db, tenant_id, bill_id))
 
 
 def _actor(event: str, detail: dict | None) -> str:
