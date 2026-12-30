@@ -100,6 +100,7 @@ export type RateRow = {
   alternate_rate_per_kg?: number | null;
   min_charge?: number | null;
   min_weight_kg?: number | null;
+  max_weight_kg?: number | null;
   fuel_surcharge_percent: number;
   revised_on?: string | null;
   revised_fuel_surcharge_percent?: number | null;

@@ -147,7 +147,7 @@ export function ShipmentDrawer({ open, shipment, carriers, defaultCarrier = "", 
   }, [form.carrier_id]);
 
   const contract = contracts.find((item) => item.id === form.contract_id);
-  const laneOptions = contract ? contract.rate_card.map((row) => row.lane) : [];
+  const laneOptions = contract ? [...new Set(contract.rate_card.map((row) => row.lane))] : [];
   const errors = {
     carrier_id: !form.carrier_id ? "Choose a carrier." : null,
     lane: !/^[A-Z]{3}-[A-Z]{3}/.test(form.lane.toUpperCase()) ? "Lane like DEL-BOM." : null,

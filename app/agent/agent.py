@@ -102,10 +102,15 @@ def _contract_is_active_for_bill(contract: dict, bill_date: str) -> bool:
     return rules.check_contract_active(contract, bill_date).severity == "ok"
 
 
-def _contract_meets_min_weight(bill: dict, contract: dict) -> bool:
-    rate_row = contract.get("matched_rate_row") or {}
-    return rules.check_min_weight(bill, rate_row).severity != "error"
+def _has_rate_for_weight(contract: dict) -> bool:
+    """False when the contract prices the lane but no weight slab covers the shipment."""
+    return contract.get("matched_rate_row", {}) is not None
 
+
+def _contract_covers_weight(bill: dict, contract: dict, weight: float) -> bool:
+    return _has_rate_for_weight(contract) and (
+        rules.check_min_weight(bill, contract.get("matched_rate_row") or {}, weight).severity != "error"
+    )
 
 
 async def load_context(state: AgentState) -> dict:
@@ -280,6 +285,8 @@ async def resolve_ambiguity(state: AgentState) -> dict:
     ambiguity_note: str | None = None
     contract_ambiguous = False
     shipment = state.get("shipment") or {}
+    # Weight picks the slab by rule; only what overlaps after that needs the model.
+    weight = rules.shipment_weight(bill, shipment, state.get("bols"))
     shipment_contract = next((c for c in candidates if c["id"] == shipment.get("contract_id")), None)
 
     if shipment_contract is not None:
@@ -296,7 +303,7 @@ async def resolve_ambiguity(state: AgentState) -> dict:
     elif len(candidates) == 1:
         chosen = candidates[0]
     else:
-        # Contracts active on the bill date and meeting minimum weight.
+        # Contracts active on the bill date with a rate for the shipment's weight.
         active_candidates = [
             c for c in candidates
             if _contract_is_active_for_bill(c, bill.get("bill_date", ""))
@@ -306,9 +313,17 @@ async def resolve_ambiguity(state: AgentState) -> dict:
 
         eligible_candidates = [
             c for c in active_candidates
-            if _contract_meets_min_weight(bill, c)
+            if _contract_covers_weight(bill, c, weight)
         ]
-        candidates_for_resolution = eligible_candidates or active_candidates
+        if not any(_has_rate_for_weight(c) for c in active_candidates):
+            logger.info("[%s] Stage=resolve_ambiguity done no rate for weight", bill_id)
+            return {
+                "chosen_contract": None,
+                "ambiguity_note": None,
+                "findings": [_finding_to_dict(rules.rate_missing_for_weight(active_candidates, bill.get("lane"), weight))],
+                "audit": audit,
+            }
+        candidates_for_resolution = eligible_candidates or [c for c in active_candidates if _has_rate_for_weight(c)]
 
         if len(candidates_for_resolution) != len(candidates):
             audit.append({
@@ -320,11 +335,11 @@ async def resolve_ambiguity(state: AgentState) -> dict:
 
         if len(candidates_for_resolution) == 1:
             chosen = candidates_for_resolution[0]
-            ambiguity_note = f"Only {chosen['id']} is eligible on the bill date"
+            ambiguity_note = f"Only {chosen['id']} is eligible for this bill date and weight"
         else:
             contract_ambiguous = True
             chosen, reasoning = await llm_service.resolve_ambiguous_contract(
-                bill, candidates_for_resolution, shipment or None
+                bill, candidates_for_resolution, shipment or None, weight
             )
             ambiguity_note = reasoning
             audit.append({
@@ -346,12 +361,25 @@ async def resolve_ambiguity(state: AgentState) -> dict:
             "audit": audit,
         }
 
+    if not _has_rate_for_weight(chosen):
+        logger.info("[%s] Stage=resolve_ambiguity done chosen_contract=%s has no rate for weight", bill_id, chosen.get("id"))
+        return {
+            "chosen_contract": chosen,
+            "ambiguity_note": ambiguity_note,
+            "contract_ambiguous": contract_ambiguous,
+            "findings": [
+                _finding_to_dict(rules.check_contract_active(chosen, bill.get("bill_date", ""))),
+                _finding_to_dict(rules.rate_missing_for_weight([chosen], bill.get("lane"), weight)),
+            ],
+            "audit": audit,
+        }
+
     # Run all contract-dependent checks with the definitive chosen contract.
     rate_row = chosen.get("matched_rate_row") or {}
     recheck_findings: list[dict] = []
 
     recheck_findings.append(_finding_to_dict(rules.check_contract_active(chosen, bill.get("bill_date", ""))))
-    recheck_findings.append(_finding_to_dict(rules.check_min_weight(bill, rate_row)))
+    recheck_findings.append(_finding_to_dict(rules.check_min_weight(bill, rate_row, weight)))
     recheck_findings.append(_finding_to_dict(rules.check_rate(bill, rate_row, bill.get("bill_date", ""))))
     recheck_findings.append(_finding_to_dict(rules.check_fuel_surcharge(bill, rate_row, bill.get("bill_date", ""))))
     recheck_findings.append(_finding_to_dict(rules.check_base_charge(bill, rate_row)))

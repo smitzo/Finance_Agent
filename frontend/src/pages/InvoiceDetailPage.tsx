@@ -19,6 +19,7 @@ import { ReviewPanel } from "../features/bills/ReviewPanel";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate, formatDateTime, formatDuration, formatNumber, formatPercent, humanize } from "../lib/format";
 import { href, navigate } from "../lib/router";
+import { weightRange } from "../lib/rates";
 import { useAsync, usePolling } from "../lib/useAsync";
 import type { AuditEvent, Bill, Issue, RateRow } from "../types";
 
@@ -273,6 +274,7 @@ function RateRowView({ row }: { row: RateRow }) {
         ["Lane", row.lane],
         ["Unit", row.unit === "FTL" ? "FTL" : "kg"],
         [row.unit === "FTL" ? "Rate per truck" : "Rate per kg", row.unit === "FTL" ? formatCurrency(row.rate_per_unit) : formatCurrency(row.rate_per_kg, true)],
+        ["Weight slab", weightRange(row) ?? "Any weight"],
         ["Minimum charge", formatCurrency(row.min_charge)],
         ["Fuel surcharge", `${row.fuel_surcharge_percent}%${row.revised_on ? ` → ${row.revised_fuel_surcharge_percent}% from ${formatDate(row.revised_on)}` : ""}`],
         ["GST", row.gst_percent != null ? `${row.gst_percent}%` : "Any valid rate"],

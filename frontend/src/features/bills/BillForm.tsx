@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { Input, NumberInput, Select } from "../../components/ui/Input";
 import { api } from "../../lib/api";
 import { formatCurrency, formatNumber, todayIso } from "../../lib/format";
+import { pickRateRow, slabWeight, weightRange } from "../../lib/rates";
 import type { BillInput, Carrier, Contract, RateRow, Shipment } from "../../types";
 
 export type BillFormState = {
@@ -131,8 +132,11 @@ export function BillForm({ value, onChange, errors = {}, lockIdentity = false }:
   }, [shipment?.contract_id]);
 
   const rateRow: RateRow | null = useMemo(
-    () => contract?.rate_card.find((row) => row.lane === (value.lane || shipment?.lane)) ?? null,
-    [contract, value.lane, shipment?.lane],
+    () => pickRateRow(
+      contract?.rate_card.filter((row) => row.lane === (value.lane || shipment?.lane)) ?? [],
+      slabWeight(shipment, value.billed_weight_kg),
+    ),
+    [contract, value.lane, value.billed_weight_kg, shipment],
   );
 
   function chooseCarrier(id: string) {
@@ -229,7 +233,7 @@ export function BillForm({ value, onChange, errors = {}, lockIdentity = false }:
         {rateRow ? (
           <p className="flex items-start gap-2 text-xs text-slate-500 dark:text-zinc-400">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            Contract {contract?.id}: {rateRow.unit === "FTL" ? `${formatCurrency(rateRow.rate_per_unit)} per truck` : `${formatCurrency(rateRow.rate_per_kg, true)}/kg`}, min {formatCurrency(rateRow.min_charge)}, fuel {fscPercent}%, GST {gstPercent}%. Values remain editable — enter what the carrier actually billed.
+            Contract {contract?.id}: {rateRow.unit === "FTL" ? `${formatCurrency(rateRow.rate_per_unit)} per truck` : `${formatCurrency(rateRow.rate_per_kg, true)}/kg${weightRange(rateRow) ? ` for ${weightRange(rateRow)}` : ""}`}, min {formatCurrency(rateRow.min_charge)}, fuel {fscPercent}%, GST {gstPercent}%. Values remain editable — enter what the carrier actually billed.
           </p>
         ) : null}
         <div className="grid gap-4 sm:grid-cols-3">

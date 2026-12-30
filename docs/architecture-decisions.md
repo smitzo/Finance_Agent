@@ -126,6 +126,10 @@ Ingestion order makes outcomes reproducible without an advisory lock: the first 
 
 Money is compared in rupees with an absolute tolerance (₹1 by default, accepting the exact or rupee-rounded expected value), not a relative percentage. A relative 2% tolerance silently paid rate creep and padded totals on large invoices. Overcharges are errors; undercharges are warnings, since the shipper is not harmed. GST is checked against the contracted rate, or the rates in force on the bill date. 12% ended on 22 September 2025: later bills charging it are errors, and a contract row still saying 12% gives a warning to update it instead of turning a valid 5% or 18% bill into an overcharge.
 
+## Weight slabs are a rule, not a model choice
+
+A lane may appear several times in a rate card, once per weight range. The slab follows the weight of the whole shipment (delivered weight once delivered, otherwise the larger of booked and delivered), because carriers price the load, not each invoice. Ranges may be given by starting weights alone. A weight no slab covers is reported as unpriced instead of being compared with a neighbouring slab. The model is asked only when several contracts still price the same lane, date and weight; asking it to pick slabs without the weight approved light-load rates on heavy loads.
+
 ## Idempotent workers and locked reviews
 
 Tasks carry only identifiers. A worker claims a bill with a single conditional `UPDATE` (`pending`, or `processing` under its own task ID for redelivery), so duplicate deliveries do nothing. Transient infrastructure errors return the bill to `pending` and retry with backoff; other errors mark it `failed`, visible to operators, instead of leaving it stuck in `processing`.

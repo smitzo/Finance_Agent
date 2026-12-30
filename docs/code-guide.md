@@ -70,6 +70,7 @@ This guide identifies methods that define product behavior. Small serializers an
 - `check_contract_active`
 - `check_rate`
 - `check_gst`
+- `pick_rate_row` and `rate_missing_for_weight`
 - `check_min_weight`
 - `check_fuel_surcharge`
 - `check_base_charge`
@@ -91,7 +92,7 @@ These functions return structured `Finding` values and do not call external serv
 The adapter is OpenAI-only (`AsyncOpenAI` with a timeout, bounded retries and JSON mode where needed).
 
 - `normalize_carrier_name`: resolves names that match once case, punctuation, `M/s` and legal suffixes are ignored without the model; otherwise asks the model and accepts only a known carrier ID.
-- `resolve_ambiguous_contract`: asks for one candidate ID without revealing the billed rate; falls back to the lowest rate on unavailable or invalid output.
+- `resolve_ambiguous_contract`: asks for one candidate ID, given the shipment weight but not the billed rate; falls back to the lowest rate on unavailable or invalid output.
 - `generate_explanation`: converts structured findings into operator text for non-automatic outcomes; falls back to a deterministic summary.
 - `_call_llm`: controls debug logging, handles errors, and enforces the circuit breaker.
 

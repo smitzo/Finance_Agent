@@ -14,6 +14,7 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/ToastContext";
 import { api } from "../lib/api";
 import { formatCurrency, formatDate } from "../lib/format";
+import { slabProblem, weightRange } from "../lib/rates";
 import type { Carrier, Contract, ContractInput, RateRow } from "../types";
 
 
@@ -23,7 +24,8 @@ function emptyRow(): RateRow {
 
 function rateSummary(row: RateRow) {
   if (row.unit === "FTL") return `${formatCurrency(row.rate_per_unit)}/truck`;
-  return `${formatCurrency(row.rate_per_kg, true)}/kg`;
+  const range = weightRange(row);
+  return `${formatCurrency(row.rate_per_kg, true)}/kg${range ? `, ${range}` : ""}`;
 }
 
 function contractState(contract: Contract): { label: string; tone: "good" | "warn" | "neutral" | "info" } {
@@ -213,17 +215,17 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
       if (!row.rate_per_unit || row.rate_per_unit <= 0) errors.push("Truck rate");
       if (!row.unit_capacity_kg || row.unit_capacity_kg <= 0) errors.push("Truck capacity");
     } else if (!row.rate_per_kg || row.rate_per_kg <= 0) errors.push("Rate per kg");
+    if (row.unit !== "FTL" && row.max_weight_kg != null && row.max_weight_kg < (row.min_weight_kg ?? 0)) errors.push("Up to weight above the starting weight");
     if (row.fuel_surcharge_percent < 0 || row.fuel_surcharge_percent > 100) errors.push("Fuel 0–100%");
     if (row.revised_on && row.revised_fuel_surcharge_percent == null) errors.push("Revised fuel %");
     return errors;
   });
-  const lanes = form.rate_card.map((row) => row.lane.toUpperCase());
-  const duplicateLane = lanes.find((lane, index) => lane && lanes.indexOf(lane) !== index);
+  const slabError = slabProblem(form.rate_card);
   const errors = {
     carrier_id: !form.carrier_id ? "Choose a carrier." : null,
     effective_date: !form.effective_date ? "Required." : null,
     expiry_date: !form.expiry_date ? "Required." : form.effective_date && form.expiry_date < form.effective_date ? "Must be after the start date." : null,
-    rate_card: !form.rate_card.length ? "Add at least one lane." : duplicateLane ? `Lane ${duplicateLane} appears twice.` : rowErrors.some((items) => items.length) ? "Complete the highlighted lanes." : null,
+    rate_card: !form.rate_card.length ? "Add at least one lane." : slabError ? slabError : rowErrors.some((items) => items.length) ? "Complete the highlighted lanes." : null,
   };
   const invalid = Object.values(errors).some(Boolean);
 
@@ -248,7 +250,7 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
         };
         return row.unit === "FTL"
           ? { ...base, rate_per_unit: row.rate_per_unit, unit_capacity_kg: row.unit_capacity_kg, alternate_rate_per_kg: row.alternate_rate_per_kg ?? null }
-          : { ...base, rate_per_kg: row.rate_per_kg, min_weight_kg: row.min_weight_kg ?? null };
+          : { ...base, rate_per_kg: row.rate_per_kg, min_weight_kg: row.min_weight_kg ?? null, max_weight_kg: row.max_weight_kg ?? null };
       }),
     };
     if (!isNew) delete payload.id;
@@ -277,7 +279,7 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
       width="xl"
       eyebrow="Master data"
       title={title}
-      description="Each lane row defines how the audit computes the expected charge for invoices on that lane."
+      description="Each row defines how the audit computes the expected charge for invoices on that lane and weight."
       footer={readOnly ? <Button variant="secondary" onClick={onClose}>Close</Button> : <><Button variant="secondary" onClick={onClose}>Cancel</Button><Button onClick={save} loading={busy}>{isNew ? "Create contract" : "Save changes"}</Button></>}
     >
       <fieldset disabled={readOnly} className="grid gap-5">
@@ -301,7 +303,7 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
           <div className="mb-3 flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold">Rate card</h3>
-              {touched && errors.rate_card ? <p className="text-xs text-rose-600 dark:text-rose-300">{errors.rate_card}</p> : <p className="text-xs text-slate-500 dark:text-zinc-400">One row per lane.</p>}
+              {touched && errors.rate_card ? <p className="text-xs text-rose-600 dark:text-rose-300">{errors.rate_card}</p> : <p className="text-xs text-slate-500 dark:text-zinc-400">One row per lane. If the rate changes with weight, add the lane once per weight slab.</p>}
             </div>
             {!readOnly ? <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setForm({ ...form, rate_card: [...form.rate_card, emptyRow()] })}>Add lane</Button> : null}
           </div>
@@ -323,7 +325,8 @@ function ContractDrawer({ contract, copyFrom, carriers, defaultCarrier, readOnly
                   ) : (
                     <>
                       <NumberInput label="Rate per kg (₹)" required min="0" step="0.01" value={row.rate_per_kg} onValueChange={(value) => setRow(index, { rate_per_kg: value })} />
-                      <NumberInput label="Minimum weight (kg)" min="0" value={row.min_weight_kg} onValueChange={(value) => setRow(index, { min_weight_kg: value })} />
+                      <NumberInput label="From weight (kg)" min="0" step="any" value={row.min_weight_kg} onValueChange={(value) => setRow(index, { min_weight_kg: value })} />
+                      <NumberInput label="Up to weight (kg)" min="0" step="any" value={row.max_weight_kg} onValueChange={(value) => setRow(index, { max_weight_kg: value })} hint="Blank for no limit." />
                     </>
                   )}
                   <NumberInput label="Minimum charge (₹)" min="0" step="0.01" value={row.min_charge} onValueChange={(value) => setRow(index, { min_charge: value })} />

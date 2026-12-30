@@ -14,6 +14,7 @@ Policy (see docs/architecture-decisions.md):
   GTA/courier rates in force on the bill date. A contract rate that has ended
   is not enforced.
 * Weight is compared with the BOL weight not yet claimed by earlier bills.
+* The rate slab follows the weight of the whole shipment, not of one bill.
 """
 
 from __future__ import annotations
@@ -131,6 +132,66 @@ def _is_ftl(rate_row: dict) -> bool:
 
 def _contract_rate_per_kg(rate_row: dict) -> float | None:
     return _num(rate_row.get("rate_per_kg")) or _num(rate_row.get("alternate_rate_per_kg"))
+
+
+# Weight slabs
+
+# Slabs written in whole kilos ("0-99", "100-249") leave fractions between them.
+_SLAB_GAP_KG = 1.0
+
+
+def shipment_weight(bill: dict, shipment: dict | None, bols: list[dict] | None) -> float:
+    """The weight that decides the rate slab: the whole shipment, or the bill when no shipment is known.
+
+    Until a shipment is fully delivered, the booked weight counts too, so the
+    first part delivery is not priced as a small load.
+    """
+    delivered = sum(_num(b.get("actual_weight_kg")) or 0.0 for b in bols or [])
+    booked = _num((shipment or {}).get("total_weight_kg")) or 0.0
+    if delivered and (shipment or {}).get("status") == "delivered":
+        return round(delivered, 3)
+    return round(max(delivered, booked), 3) or _num(bill.get("billed_weight_kg")) or 0.0
+
+
+def _slab_start(row: dict) -> float:
+    return _num(row.get("min_weight_kg")) or 0.0
+
+
+def pick_rate_row(rows: list[dict], weight: float) -> dict | None:
+    """The rate-card row of one lane whose weight range covers the shipment, or None.
+
+    Ranges may be given by minimums alone: the heaviest slab reached applies. A
+    lone row is returned below its minimum too, which check_min_weight reports.
+    """
+    ordered = sorted(rows, key=_slab_start)
+    reached = [row for row in ordered if _slab_start(row) <= weight]
+    if not reached:
+        return ordered[0] if len(ordered) == 1 else None
+    row = reached[-1]
+    end = _num(row.get("max_weight_kg"))
+    if end is None or weight <= end:
+        return row
+    following = ordered[len(reached)] if len(reached) < len(ordered) else None
+    if following is not None and _slab_start(following) - end <= _SLAB_GAP_KG:
+        return row
+    return None
+
+
+def weight_range(row: dict) -> str:
+    start, end = _slab_start(row), _num(row.get("max_weight_kg"))
+    return f"{start:g}-{end:g} kg" if end is not None else f"{start:g} kg and above"
+
+
+def rate_missing_for_weight(contracts: list[dict], lane: str | None, weight: float) -> Finding:
+    """No slab on the lane covers the shipment's weight, so no price was agreed."""
+    ranges = {c["id"]: [weight_range(r) for r in c.get("rate_card") or [] if r.get("lane") == lane] for c in contracts}
+    agreed = "; ".join(f"{cid} covers {', '.join(r)}" for cid, r in ranges.items() if r)
+    return Finding(
+        code="NO_RATE_FOR_WEIGHT",
+        severity="error",
+        message=f"No rate is agreed for {weight:g}kg on {lane}" + (f" ({agreed})" if agreed else ""),
+        detail={"weight_kg": weight, "lane": lane, "agreed_ranges": ranges},
+    )
 
 
 def check_bill_date(bill_date: object) -> Finding:
@@ -257,8 +318,11 @@ def check_rate(bill: dict, rate_row: dict, bill_date: str) -> Finding:
     )
 
 
-def check_min_weight(bill: dict, rate_row: dict) -> Finding:
-    """Validate rate-card minimum weight eligibility when provided."""
+def check_min_weight(bill: dict, rate_row: dict, weight: float | None = None) -> Finding:
+    """Validate rate-card minimum weight eligibility when provided.
+
+    ``weight`` is the shipment's weight; without it the billed weight is used.
+    """
     min_weight = _num(rate_row.get("min_weight_kg"))
     if min_weight is None:
         return Finding(
@@ -268,19 +332,22 @@ def check_min_weight(bill: dict, rate_row: dict) -> Finding:
         )
 
     billed_weight = _num(bill.get("billed_weight_kg")) or 0.0
-    if billed_weight >= min_weight:
+    subject = "Billed weight" if weight is None or weight == billed_weight else "Shipment weight"
+    weight = billed_weight if weight is None else weight
+    detail = {"billed_weight": billed_weight, "shipment_weight": weight, "min_weight_kg": min_weight}
+    if weight >= min_weight:
         return Finding(
             code="MIN_WEIGHT_MET",
             severity="ok",
-            message=f"Billed weight {billed_weight}kg meets minimum weight {min_weight}kg",
-            detail={"billed_weight": billed_weight, "min_weight_kg": min_weight},
+            message=f"{subject} {weight}kg meets minimum weight {min_weight}kg",
+            detail=detail,
         )
 
     return Finding(
         code="MIN_WEIGHT_NOT_MET",
         severity="error",
-        message=f"Billed weight {billed_weight}kg is below minimum contract weight {min_weight}kg",
-        detail={"billed_weight": billed_weight, "min_weight_kg": min_weight},
+        message=f"{subject} {weight}kg is below minimum contract weight {min_weight}kg",
+        detail=detail,
     )
 
 

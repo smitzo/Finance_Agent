@@ -302,6 +302,7 @@ class RateRow(BaseModel):
     alternate_rate_per_kg: float | None = Field(default=None, gt=0)
     min_charge: float | None = Field(default=None, ge=0)
     min_weight_kg: float | None = Field(default=None, ge=0)
+    max_weight_kg: float | None = Field(default=None, gt=0)
     fuel_surcharge_percent: float = Field(default=0, ge=0, le=100)
     revised_on: str | None = None
     revised_fuel_surcharge_percent: float | None = Field(default=None, ge=0, le=100)
@@ -317,9 +318,30 @@ class RateRow(BaseModel):
                 raise ValueError(f"{self.lane}: FTL rows need rate_per_unit and unit_capacity_kg")
         elif not self.rate_per_kg:
             raise ValueError(f"{self.lane}: per-kg rows need rate_per_kg")
+        if self.max_weight_kg is not None and self.max_weight_kg < (self.min_weight_kg or 0):
+            raise ValueError(f"{self.lane}: max_weight_kg must be at least min_weight_kg")
         if (self.revised_on is None) != (self.revised_fuel_surcharge_percent is None):
             raise ValueError(f"{self.lane}: give both revised_on and revised_fuel_surcharge_percent, or neither")
         return self
+
+
+def _check_weight_slabs(rows: list[RateRow]) -> None:
+    """A lane may repeat only as per-kg weight slabs that do not overlap."""
+    lanes: dict[str, list[RateRow]] = {}
+    for row in rows:
+        lanes.setdefault(row.lane, []).append(row)
+    for lane, slabs in lanes.items():
+        if len(slabs) == 1:
+            continue
+        if any(row.unit == "FTL" for row in slabs):
+            raise ValueError(f"{lane}: truckload lanes may appear only once in a rate card")
+        slabs.sort(key=lambda row: row.min_weight_kg or 0)
+        for lower, upper in zip(slabs, slabs[1:]):
+            start = upper.min_weight_kg or 0
+            if start == (lower.min_weight_kg or 0):
+                raise ValueError(f"{lane}: repeated rows need different starting weights")
+            if lower.max_weight_kg is not None and lower.max_weight_kg > start:
+                raise ValueError(f"{lane}: weight slabs overlap at {start:g} kg")
 
 
 class ContractIn(BaseModel):
@@ -339,9 +361,7 @@ class ContractIn(BaseModel):
     def _window(self) -> "ContractIn":
         if self.expiry_date < self.effective_date:
             raise ValueError("expiry_date must be on or after effective_date")
-        lanes = [row.lane for row in self.rate_card]
-        if len(lanes) != len(set(lanes)):
-            raise ValueError("each lane may appear only once in a rate card")
+        _check_weight_slabs(self.rate_card)
         return self
 
 
@@ -458,9 +478,10 @@ async def update_contract(
         await _tenant_record(db, tenant_id, Carrier, changes["carrier_id"])
     if "rate_card" in changes and payload.rate_card is not None:
         changes["rate_card"] = [row.model_dump(exclude_none=True) for row in payload.rate_card]
-        lanes = [row["lane"] for row in changes["rate_card"]]
-        if len(lanes) != len(set(lanes)):
-            raise HTTPException(status_code=422, detail="each lane may appear only once in a rate card")
+        try:
+            _check_weight_slabs(payload.rate_card)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     effective = changes.get("effective_date") or cc.effective_date
     expiry = changes.get("expiry_date") or cc.expiry_date
     if expiry < effective:

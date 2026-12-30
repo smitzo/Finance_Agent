@@ -15,7 +15,9 @@
 | No contract for carrier/lane | Error finding | `check_contract_active(None, ...)` |
 | Expired/future contract | Error finding | ISO-date comparisons |
 | Shipment names its contract | That contract is used; no ambiguity penalty | `resolve_ambiguity` |
-| Multiple active contracts | Filter by date/minimum weight, then model or lowest-rate fallback; penalty only if still ambiguous | `resolve_ambiguity` |
+| Rate changes with weight | The lane's slab covering the whole shipment's weight applies, also to part deliveries | `pick_rate_row` |
+| No slab covers the weight | Error; nothing else on the rate card is compared | `rate_missing_for_weight` |
+| Multiple active contracts | Filter by date and weight slab, then model or lowest-rate fallback; penalty only if still ambiguous | `resolve_ambiguity` |
 | Billed rate above contract | Error (any overcharge beyond `RATE_OVERCHARGE_TOLERANCE_PCT`, 0.25% by default) | `check_rate` |
 | Billed rate below contract | Warning | `check_rate` |
 | GST not at the contracted rate or a rate in force on the bill date | Error when overcharged; reverse charge and unverifiable cases are noted | `check_gst` |

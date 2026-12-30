@@ -48,6 +48,17 @@ def _bill_properties(fb: FreightBill) -> dict:
     }
 
 
+def _highest_rate_rows(rate_card: list[dict]) -> dict[str, dict]:
+    """One row per lane for the projection. With weight slabs it is the highest
+    rate, so a light load at its own slab's rate is not an outlier."""
+    rows: dict[str, dict] = {}
+    for row in rate_card:
+        lane = row.get("lane")
+        if lane and (lane not in rows or (row.get("rate_per_kg") or 0) > (rows[lane].get("rate_per_kg") or 0)):
+            rows[lane] = row
+    return rows
+
+
 def _graph_findings(
     bill: dict,
     duplicate_ids: list[str],
@@ -377,19 +388,17 @@ class Neo4jGraphBackend:
                     "rate_card": cc.rate_card,
                     "notes": cc.notes,
                 })
-                for rate_row in cc.rate_card:
-                    lane = rate_row.get("lane")
-                    if lane:
-                        lane_rows.append({
-                            "tenant_id": tenant_id,
-                            "contract_id": cc.id,
-                            "lane_id": lane,
-                            "lane": lane,
-                            "rate_row_json": json.dumps(rate_row),
-                            "rate_per_kg": rate_row.get("rate_per_kg"),
-                            "fuel_surcharge_percent": rate_row.get("fuel_surcharge_percent"),
-                            "min_weight_kg": rate_row.get("min_weight_kg"),
-                        })
+                for lane, rate_row in _highest_rate_rows(cc.rate_card).items():
+                    lane_rows.append({
+                        "tenant_id": tenant_id,
+                        "contract_id": cc.id,
+                        "lane_id": lane,
+                        "lane": lane,
+                        "rate_row_json": json.dumps(rate_row),
+                        "rate_per_kg": rate_row.get("rate_per_kg"),
+                        "fuel_surcharge_percent": rate_row.get("fuel_surcharge_percent"),
+                        "min_weight_kg": rate_row.get("min_weight_kg"),
+                    })
 
             await session.run(
                 """

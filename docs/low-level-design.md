@@ -103,8 +103,8 @@ The state includes the raw bill, tenant, resolved evidence, findings, confidence
 5. Supplemental graph anomaly findings.
 6. Weight versus delivered BOL weight minus weight billed on earlier, non-rejected bills.
 7. Skip model work if a duplicate, unknown carrier, invalid date, weight mismatch, or inconsistent total is already decisive.
-8. Select the shipment's contract, a single active contract, or resolve a genuine overlap (only that case reduces confidence).
-9. Re-run contract-dependent date, minimum-weight, rate, surcharge, base-charge (per kg or per truck), GST and UOM checks against the chosen contract.
+8. Pick each contract's rate row by the shipment's weight, then select the shipment's contract, a single active contract, or resolve a genuine overlap (only that case reduces confidence).
+9. Re-run contract-dependent date, weight-slab, rate, surcharge, base-charge (per kg or per truck), GST and UOM checks against the chosen contract.
 10. De-duplicate findings by code, with the later contract-specific result winning.
 11. Compute confidence and route the workflow.
 

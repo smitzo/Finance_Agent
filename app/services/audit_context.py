@@ -25,6 +25,7 @@ from app.models.db_models import (
     FreightBillStatus,
     Shipment,
 )
+from app.agent.rules import pick_rate_row, shipment_weight
 from app.services.duplicates import CarrierIdentity, find_duplicate_bills
 from app.tenancy import normalize_tenant_id
 
@@ -49,15 +50,12 @@ def carrier_dict(c: Carrier) -> dict:
             "code": c.carrier_code, "status": c.status}
 
 
-def contract_dict(cc: CarrierContract, rate_row: dict | None = None) -> dict:
-    data = {
+def contract_dict(cc: CarrierContract) -> dict:
+    return {
         "id": cc.id, "type": "contract", "tenant_id": cc.tenant_id, "carrier_id": cc.carrier_id,
         "effective_date": cc.effective_date, "expiry_date": cc.expiry_date, "status": cc.status,
         "notes": cc.notes, "rate_card": cc.rate_card or [],
     }
-    if rate_row is not None:
-        data["matched_rate_row"] = rate_row
-    return data
 
 
 def shipment_dict(s: Shipment) -> dict:
@@ -87,17 +85,19 @@ async def get_carrier(db: AsyncSession, tenant_id: str, carrier_id: str | None) 
     return carrier_dict(row) if row else None
 
 
-async def contracts_for_lane(db: AsyncSession, tenant_id: str, carrier_id: str, lane: str) -> list[dict]:
+async def contracts_for_lane(
+    db: AsyncSession, tenant_id: str, carrier_id: str, lane: str, weight: float,
+) -> list[dict]:
+    """Contracts pricing the lane, each with the row for this weight (None when no slab covers it)."""
     rows = (await db.execute(select(CarrierContract).where(
         CarrierContract.tenant_id == normalize_tenant_id(tenant_id),
         CarrierContract.carrier_id == carrier_id,
     ).order_by(CarrierContract.effective_date.asc(), CarrierContract.id.asc()))).scalars().all()
     results = []
     for cc in rows:
-        for row in cc.rate_card or []:
-            if row.get("lane") == lane:
-                results.append(contract_dict(cc, row))
-                break
+        lane_rows = [row for row in cc.rate_card or [] if row.get("lane") == lane]
+        if lane_rows:
+            results.append({**contract_dict(cc), "matched_rate_row": pick_rate_row(lane_rows, weight)})
     return results
 
 
@@ -118,9 +118,6 @@ async def load_audit_context(
     tenant_id = normalize_tenant_id(tenant_id)
     ctx = AuditContext()
     ctx.carrier = await get_carrier(db, tenant_id, carrier_id)
-
-    if carrier_id and bill.get("lane"):
-        ctx.contracts = await contracts_for_lane(db, tenant_id, carrier_id, bill["lane"])
 
     this_bill = (await db.execute(select(FreightBill).where(
         FreightBill.tenant_id == tenant_id, FreightBill.id == bill_id,
@@ -149,6 +146,10 @@ async def load_audit_context(
         prior = (await db.execute(query.order_by(FreightBill.created_at.asc()))).all()
         ctx.prior_bill_ids = [r.id for r in prior]
         ctx.prior_billed_weight = float(sum(float(r.billed_weight_kg or 0) for r in prior))
+
+    if carrier_id and bill.get("lane"):
+        weight = shipment_weight(bill, ctx.shipment, ctx.bols)
+        ctx.contracts = await contracts_for_lane(db, tenant_id, carrier_id, bill["lane"], weight)
 
     earlier = (_earlier_than(this_bill),) if this_bill is not None and this_bill.created_at is not None else ()
     record_name = ctx.carrier.get("name") if ctx.carrier else None
