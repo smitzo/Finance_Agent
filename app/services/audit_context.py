@@ -22,6 +22,7 @@ from app.models.db_models import (
     Carrier,
     CarrierContract,
     FreightBill,
+    FreightBillLine,
     FreightBillStatus,
     Shipment,
 )
@@ -141,16 +142,19 @@ async def load_audit_context(
             ).order_by(BillOfLading.delivery_date.asc(), BillOfLading.id.asc()))).scalars().all()
             ctx.bols = [bol_dict(b) for b in bols]
 
-        query = select(FreightBill.id, FreightBill.billed_weight_kg, FreightBill.extra_charges).where(
+        query = select(FreightBill.id, FreightBillLine.billed_weight_kg, FreightBillLine.extra_charges).join(
+            FreightBillLine, and_(FreightBillLine.tenant_id == FreightBill.tenant_id,
+                                  FreightBillLine.freight_bill_id == FreightBill.id),
+        ).where(
             FreightBill.tenant_id == tenant_id,
-            FreightBill.shipment_reference == shipment_ref,
+            FreightBillLine.shipment_reference == shipment_ref,
             FreightBill.id != bill_id,
             FreightBill.status != FreightBillStatus.rejected,
         )
         if this_bill is not None and this_bill.created_at is not None:
             query = query.where(_earlier_than(this_bill))
         prior = (await db.execute(query.order_by(FreightBill.created_at.asc()))).all()
-        ctx.prior_bill_ids = [r.id for r in prior]
+        ctx.prior_bill_ids = list(dict.fromkeys(r.id for r in prior))
         ctx.prior_billed_weight = float(sum(float(r.billed_weight_kg or 0) for r in prior))
         for extra in (extra for r in prior for extra in r.extra_charges or []):
             ctx.prior_extra_charges[extra["type"]] = ctx.prior_extra_charges.get(extra["type"], 0.0) + extra["amount"]

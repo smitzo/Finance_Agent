@@ -30,10 +30,12 @@ from app.models.db_models import (
     CarrierContract,
     Company,
     FreightBill,
+    FreightBillLine,
     FreightBillStatus,
     PartnerFirm,
     Shipment,
 )
+from app.services.bill_lines import has_line
 from app.services.bill_views import bill_summary
 from app.services.graph_service import deferred_graph_refresh, refresh_graph
 
@@ -598,11 +600,13 @@ def _shipment_query(tenant_id: str):
         .where(BillOfLading.tenant_id == tenant_id).group_by(BillOfLading.shipment_id).subquery()
     )
     bills = (
-        select(FreightBill.shipment_reference.label("sid"), func.count().label("n"),
+        select(FreightBillLine.shipment_reference.label("sid"), func.count(FreightBill.id.distinct()).label("n"),
                func.coalesce(func.sum(case(
-                   (FreightBill.status != FreightBillStatus.rejected, FreightBill.billed_weight_kg), else_=0,
+                   (FreightBill.status != FreightBillStatus.rejected, FreightBillLine.billed_weight_kg), else_=0,
                )), 0).label("kg"))
-        .where(FreightBill.tenant_id == tenant_id).group_by(FreightBill.shipment_reference).subquery()
+        .join(FreightBill, and_(FreightBill.tenant_id == FreightBillLine.tenant_id,
+                                FreightBill.id == FreightBillLine.freight_bill_id))
+        .where(FreightBillLine.tenant_id == tenant_id).group_by(FreightBillLine.shipment_reference).subquery()
     )
     return (
         select(Shipment, Carrier.name, bols.c.n, bols.c.kg, bills.c.kg, bills.c.n)
@@ -630,7 +634,7 @@ async def _shipment_detail(db: AsyncSession, tenant_id: str, shipment_id: str) -
         BillOfLading.tenant_id == tenant_id, BillOfLading.shipment_id == shipment_id,
     ).order_by(BillOfLading.delivery_date.asc(), BillOfLading.id.asc()))).scalars().all()
     bills = (await db.execute(select(FreightBill).where(
-        FreightBill.tenant_id == tenant_id, FreightBill.shipment_reference == shipment_id,
+        FreightBill.tenant_id == tenant_id, has_line(FreightBillLine.shipment_reference == shipment_id),
     ).order_by(FreightBill.created_at.asc()))).scalars().all()
     data["bols"] = [bol_row(b) for b in bols]
     data["bills"] = [bill_summary(fb) for fb in bills]
@@ -730,7 +734,8 @@ async def delete_shipment(
 ) -> Response:
     tenant_id = user.tenant_id
     shipment = await _tenant_record(db, tenant_id, Shipment, shipment_id)
-    bills = await _count(db, FreightBill, FreightBill.tenant_id == tenant_id, FreightBill.shipment_reference == shipment_id)
+    bills = await _count(db, FreightBill, FreightBill.tenant_id == tenant_id,
+                         has_line(FreightBillLine.shipment_reference == shipment_id))
     if bills:
         raise _conflict(f"Shipment {shipment_id}", {"freight bills": bills})
     await db.execute(delete(BillOfLading).where(

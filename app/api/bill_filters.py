@@ -6,7 +6,8 @@ from fastapi import HTTPException, Query
 from sqlalchemy import or_
 
 from app.api.dates import date_range
-from app.models.db_models import FreightBill, FreightBillStatus
+from app.models.db_models import FreightBill, FreightBillLine, FreightBillStatus
+from app.services.bill_lines import has_line
 
 SORTS = {
     "created_at": FreightBill.created_at,
@@ -48,13 +49,17 @@ class BillFilters:
                 FreightBill.id.ilike(like),
                 FreightBill.bill_number.ilike(like),
                 FreightBill.carrier_name.ilike(like),
-                FreightBill.shipment_reference.ilike(like),
-                FreightBill.lane.ilike(like),
+                has_line(or_(
+                    FreightBillLine.shipment_reference.ilike(like),
+                    FreightBillLine.lr_number.ilike(like),
+                    FreightBillLine.vehicle_number.ilike(like),
+                    FreightBillLine.lane.ilike(like),
+                )),
             ))
         if carrier_id:
             self._conditions.append(FreightBill.carrier_id == carrier_id)
         if shipment_reference:
-            self._conditions.append(FreightBill.shipment_reference == shipment_reference)
+            self._conditions.append(has_line(FreightBillLine.shipment_reference == shipment_reference))
         if resolved is not None:
             self._conditions.append(FreightBill.resolution.is_not(None) if resolved else FreightBill.resolution.is_(None))
         self._conditions += date_range(FreightBill.bill_date, date_from, date_to, named=False)

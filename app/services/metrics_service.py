@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.db_models import FreightBill, FreightBillStatus
+from app.models.db_models import FreightBill, FreightBillLine, FreightBillStatus
 from app.tenancy import normalize_tenant_id
 
 HELD_STATUSES = (FreightBillStatus.awaiting_review, FreightBillStatus.disputed, FreightBillStatus.failed)
@@ -171,13 +171,22 @@ async def get_metrics(
         )).all())
     ]
 
+    # A bill's total, GST included, belongs to its lanes in proportion to their freight.
+    freight = func.nullif(FreightBill.base_charge + FreightBill.fuel_surcharge, 0)
+    line_freight = FreightBillLine.base_charge + FreightBillLine.fuel_surcharge
+    lane_value = func.coalesce(func.sum(
+        FreightBill.total_amount * func.coalesce(line_freight / freight, 1.0 / FreightBill.line_count)
+    ), 0)
     lanes = [
         {"lane": lane, "bills": n, "billed_value": _money(value), "held": int(h or 0)}
         for lane, n, value, h in (await db.execute(
-            select(FreightBill.lane, func.count(), func.coalesce(func.sum(FreightBill.total_amount), 0),
-                   func.sum(case((held, 1), else_=0)))
-            .where(scope).group_by(FreightBill.lane)
-            .order_by(func.sum(FreightBill.total_amount).desc().nulls_last()).limit(8)
+            select(FreightBillLine.lane, func.count(FreightBill.id.distinct()), lane_value,
+                   func.count(FreightBill.id.distinct()).filter(held))
+            .select_from(FreightBill)
+            .join(FreightBillLine, and_(FreightBillLine.tenant_id == FreightBill.tenant_id,
+                                        FreightBillLine.freight_bill_id == FreightBill.id))
+            .where(scope).group_by(FreightBillLine.lane)
+            .order_by(lane_value.desc()).limit(8)
         )).all()
     ]
 

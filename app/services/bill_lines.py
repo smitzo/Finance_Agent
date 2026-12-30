@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.db_models import LINE_INPUT_FIELDS, FreightBill, FreightBillLine
@@ -29,6 +29,13 @@ def header_totals(lines: list[dict]) -> dict:
     totals["extra_charges"] = [{"type": kind, "amount": amount} for kind, amount in extras.items()] or None
     totals["line_count"] = len(lines)
     return totals
+
+
+def has_line(*conditions):
+    """Bills with at least one line matching; the bill's own shipment and lane may be empty."""
+    return exists().where(
+        FreightBillLine.tenant_id == FreightBill.tenant_id, FreightBillLine.freight_bill_id == FreightBill.id, *conditions,
+    )
 
 
 async def load_lines(db: AsyncSession, tenant_id: str, bill_id: str) -> list[FreightBillLine]:
